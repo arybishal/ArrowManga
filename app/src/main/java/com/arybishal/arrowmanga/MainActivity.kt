@@ -1,7 +1,7 @@
 package com.arybishal.arrowmanga
 
 /*
- * ArrowManga v0.2.0 — Kotlin/Jetpack Compose port of the open-source
+ * ArrowManga v0.3.0 — Kotlin/Jetpack Compose port of the open-source
  * gtxPrime/arrow-escape game (MIT License, ported with authorization;
  * credit in Settings). Game logic lives in Levels.kt, self-update in
  * Update.kt. All 500 levels ship in assets/levels.bin (LVLB v2).
@@ -20,7 +20,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -118,12 +118,16 @@ import kotlin.random.Random
 
 // ---------------------------------------------------------------- palette
 
-private val Nunito = FontFamily(
-    Font(R.font.nunito, FontWeight.Normal),
-    Font(R.font.nunito, FontWeight.SemiBold),
-    Font(R.font.nunito, FontWeight.Bold),
-    Font(R.font.nunito, FontWeight.ExtraBold),
-    Font(R.font.nunito, FontWeight.Black)
+// Fredoka gaming font everywhere (OFL): Medium body, SemiBold/Bold
+// headings+buttons. Never thin/light weights — readability locked
+// 2026-12-20 after user feedback on the old thin font.
+private val GameFont = FontFamily(
+    Font(R.font.fredoka_medium, FontWeight.Normal),
+    Font(R.font.fredoka_medium, FontWeight.Medium),
+    Font(R.font.fredoka_semibold, FontWeight.SemiBold),
+    Font(R.font.fredoka_bold, FontWeight.Bold),
+    Font(R.font.fredoka_bold, FontWeight.ExtraBold),
+    Font(R.font.fredoka_bold, FontWeight.Black)
 )
 
 private data class Palette(
@@ -133,20 +137,23 @@ private data class Palette(
     val arrow: Color, val heartEmpty: Color
 )
 
+// Manga palette (locked 2026-12-20): pure white page, thick ink,
+// bold red + electric blue. NO yellowish/cream/sage backgrounds ever.
+// Dark mode = true ink navy/black, never sage.
 private fun palette(dark: Boolean) = if (dark) Palette(
     dark = true,
-    bg = Color(0xFF1E231C), bgEnd = Color(0xFF141912), surface = Color(0xFF2A3027),
-    surfaceLight = Color(0xFF3D473A), primary = Color(0xFF829079),
-    primaryDark = Color(0xFF3C4636), text = Color(0xFFECF0EB),
-    textSecondary = Color(0xFFBDC7B9), arrow = Color(0xFFECF0EB),
-    heartEmpty = Color(0xFF3D473A)
+    bg = Color(0xFF0B1026), bgEnd = Color(0xFF05070F), surface = Color(0xFF151D3D),
+    surfaceLight = Color(0xFF2A3768), primary = Color(0xFF4D8DFF),
+    primaryDark = Color(0xFFDCEBFF), text = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFFC7D2FE), arrow = Color(0xFFDCEBFF),
+    heartEmpty = Color(0xFF3A4670)
 ) else Palette(
     dark = false,
-    bg = Color(0xFFF2EFEA), bgEnd = Color(0xFFE2DFDA), surface = Color.White,
-    surfaceLight = Color(0xFFA8B5A2), primary = Color(0xFF5E6B56),
-    primaryDark = Color(0xFF3C4636), text = Color(0xFF3C4636),
-    textSecondary = Color(0xFF5E6B56), arrow = Color(0xFF3C4636),
-    heartEmpty = Color(0xFFD3CFC9)
+    bg = Color(0xFFFFFFFF), bgEnd = Color(0xFFEFF4FF), surface = Color(0xFFFFFFFF),
+    surfaceLight = Color(0xFFDCE8FF), primary = Color(0xFF1E6BFF),
+    primaryDark = Color(0xFF0B1E4B), text = Color(0xFF101828),
+    textSecondary = Color(0xFF344054), arrow = Color(0xFF0A1F5C),
+    heartEmpty = Color(0xFFCBD5E1)
 )
 
 /** 12 maximally distinct color-pair colors (light / dark variants). */
@@ -251,6 +258,7 @@ private class Audio(context: Context) {
         ).build()
     private var clickId = 0
     private var swooshId = 0
+    private var daaangId = 0
     private var music: MediaPlayer? = null
     var soundOn = true
     var musicOn = true
@@ -259,11 +267,14 @@ private class Audio(context: Context) {
         runCatching {
             appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
             appContext.assets.openFd("audio/swoosh_18.mp3").use { swooshId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/daaang.wav").use { daaangId = pool.load(it, 1) }
         }
     }
 
     fun click() { if (soundOn && clickId != 0) pool.play(clickId, 0.7f, 0.7f, 1, 0, 1f) }
     fun swoosh() { if (soundOn && swooshId != 0) pool.play(swooshId, 0.9f, 0.9f, 1, 0, 1f) }
+    /** Loud wrong-move "daaang" buzzer (own synthesized tone). */
+    fun daaang() { if (soundOn && daaangId != 0) pool.play(daaangId, 1f, 1f, 2, 0, 1f) }
 
     fun startMusic() {
         if (!musicOn) return
@@ -369,13 +380,13 @@ private fun ArrowMangaApp() {
     )
     val baseType = Typography()
     val typography = Typography(
-        headlineLarge = baseType.headlineLarge.copy(fontFamily = Nunito),
-        headlineMedium = baseType.headlineMedium.copy(fontFamily = Nunito),
-        titleLarge = baseType.titleLarge.copy(fontFamily = Nunito),
-        titleMedium = baseType.titleMedium.copy(fontFamily = Nunito),
-        bodyLarge = baseType.bodyLarge.copy(fontFamily = Nunito),
-        bodyMedium = baseType.bodyMedium.copy(fontFamily = Nunito),
-        labelLarge = baseType.labelLarge.copy(fontFamily = Nunito)
+        headlineLarge = baseType.headlineLarge.copy(fontFamily = GameFont, fontWeight = FontWeight.Bold),
+        headlineMedium = baseType.headlineMedium.copy(fontFamily = GameFont, fontWeight = FontWeight.Bold),
+        titleLarge = baseType.titleLarge.copy(fontFamily = GameFont, fontWeight = FontWeight.Bold, fontSize = 24.sp),
+        titleMedium = baseType.titleMedium.copy(fontFamily = GameFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp),
+        bodyLarge = baseType.bodyLarge.copy(fontFamily = GameFont, fontWeight = FontWeight.Medium, fontSize = 17.sp),
+        bodyMedium = baseType.bodyMedium.copy(fontFamily = GameFont, fontWeight = FontWeight.Medium, fontSize = 15.sp),
+        labelLarge = baseType.labelLarge.copy(fontFamily = GameFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
     )
 
     MaterialTheme(colorScheme = colors, typography = typography) {
@@ -384,6 +395,7 @@ private fun ArrowMangaApp() {
                 Modifier.fillMaxSize()
                     .background(Brush.verticalGradient(listOf(p.bg, p.bgEnd)))
             ) {
+                MangaBackground(p, Modifier.fillMaxSize())
                 when (screen) {
                     Screen.SPLASH -> SplashScreen(p) { screen = Screen.MENU }
                     Screen.MENU -> MenuScreen(
@@ -504,56 +516,71 @@ private fun ArrowMangaApp() {
 // ---------------------------------------------------------------- shared UI bits
 
 @Composable
-private fun MazeBackground(p: Palette, modifier: Modifier = Modifier) {
+private fun MangaBackground(p: Palette, modifier: Modifier = Modifier) {
+    // Halftone dots + speed lines on the white manga page (own artwork).
     Canvas(modifier) {
-        val rng = Random(42)
-        val step = size.minDimension / 9f
-        val stroke = Stroke(width = step * 0.16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val color = p.surfaceLight.copy(alpha = if (p.dark) 0.20f else 0.35f)
-        // Deterministic wandering maze-ish paths.
-        repeat(14) {
-            var x = rng.nextInt(0, 10) * step
-            var y = rng.nextInt(0, 10) * step
-            val path = Path().apply { moveTo(x, y) }
-            repeat(7) {
-                if (rng.nextBoolean()) x = (x + (if (rng.nextBoolean()) step else -step))
-                    .coerceIn(0f, size.width)
-                else y = (y + (if (rng.nextBoolean()) step else -step))
-                    .coerceIn(0f, size.height)
-                path.lineTo(x, y)
+        val dot = p.primary.copy(alpha = if (p.dark) 0.16f else 0.10f)
+        val gap = 26.dp.toPx()
+        var row = 0
+        var y = gap / 2
+        while (y < size.height) {
+            var x = gap / 2 + if (row % 2 == 0) 0f else gap / 2
+            while (x < size.width) {
+                drawCircle(dot, radius = 2.2.dp.toPx(), center = Offset(x, y))
+                x += gap
             }
-            drawPath(path, color, style = stroke)
-            drawCircle(color, step * 0.14f, Offset(x, y))
+            y += gap; row++
+        }
+        val line = p.text.copy(alpha = if (p.dark) 0.20f else 0.14f)
+        val rng = Random(7)
+        repeat(26) {
+            val top = rng.nextBoolean()
+            val x0 = rng.nextFloat() * size.width
+            val len = size.height * (0.10f + rng.nextFloat() * 0.22f)
+            val y0 = if (top) 0f else size.height
+            val y1 = if (top) len else size.height - len
+            drawLine(line, Offset(x0, y0), Offset(x0 + (rng.nextFloat() - 0.5f) * 60f, y1),
+                strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
         }
     }
 }
 
 @Composable
 private fun IconChip(p: Palette, glyph: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-            .background(p.surfaceLight.copy(alpha = if (p.dark) 0.55f else 0.65f))
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(glyph, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = Nunito)
+    Box(Modifier.size(48.dp)) {
+        Box(Modifier.matchParentSize().padding(start = 3.dp, top = 3.dp)
+            .background(p.text, RoundedCornerShape(8.dp)))
+        Box(
+            Modifier.matchParentSize().padding(end = 3.dp, bottom = 3.dp)
+                .clip(RoundedCornerShape(8.dp)).background(p.surface)
+                .border(2.5.dp, p.text, RoundedCornerShape(8.dp))
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(glyph, color = p.text, fontSize = 21.sp, fontWeight = FontWeight.Bold, fontFamily = GameFont)
+        }
     }
 }
 
 @Composable
 private fun CoinCounter(p: Palette, coins: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.clip(RoundedCornerShape(999.dp)).background(p.surface)
+            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(
             Modifier.size(22.dp).clip(CircleShape).background(CoinGold)
                 .border(2.dp, Color(0xFFD4AC0D), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text("¢", color = Color(0xFF7D6608), fontSize = 12.sp,
-                fontWeight = FontWeight.Black, fontFamily = Nunito)
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
         }
         Spacer(Modifier.width(6.dp))
         Text("$coins", color = p.text, fontSize = 18.sp,
-            fontWeight = FontWeight.Black, fontFamily = Nunito)
+            fontWeight = FontWeight.Black, fontFamily = GameFont)
     }
 }
 
@@ -564,7 +591,7 @@ private fun StarsRow(p: Palette, stars: Int, size: Int = 14) {
             Text(
                 "★",
                 color = if (i < stars) CoinGold else p.heartEmpty,
-                fontSize = size.sp, fontFamily = Nunito
+                fontSize = size.sp, fontFamily = GameFont
             )
         }
     }
@@ -589,7 +616,6 @@ private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) 
 private fun SplashScreen(p: Palette, onDone: () -> Unit) {
     LaunchedEffect(Unit) { delay(1500); onDone() }
     Box(Modifier.fillMaxSize()) {
-        MazeBackground(p, Modifier.fillMaxSize())
         Column(
             Modifier.fillMaxSize().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -597,14 +623,17 @@ private fun SplashScreen(p: Palette, onDone: () -> Unit) {
         ) {
             Image(
                 painterResource(R.drawable.logo), contentDescription = "ArrowManga logo",
-                modifier = Modifier.size(170.dp).clip(RoundedCornerShape(36.dp))
+                modifier = Modifier.size(170.dp).clip(RoundedCornerShape(16.dp)).border(3.dp, p.text, RoundedCornerShape(16.dp))
             )
             Spacer(Modifier.height(24.dp))
-            Text("ArrowManga", color = p.text, fontSize = 40.sp,
-                fontWeight = FontWeight.Black, fontFamily = Nunito)
+            Text("ArrowManga", color = p.text, fontSize = 46.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
             Spacer(Modifier.height(6.dp))
-            Text("Tap the arrows. Clear the board.", color = p.textSecondary,
-                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = Nunito)
+            Text("Tap the arrows. Clear the board!", color = Color.White,
+                fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(BlockedRed).border(2.5.dp, p.text, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 7.dp))
             Spacer(Modifier.height(32.dp))
             CircularProgressIndicator(color = p.primary)
         }
@@ -623,7 +652,6 @@ private fun MenuScreen(
         if (lockedMsg != null) { delay(1800); lockedMsg = null }
     }
     Box(Modifier.fillMaxSize()) {
-        MazeBackground(p, Modifier.fillMaxWidth().height(400.dp))
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -635,7 +663,7 @@ private fun MenuScreen(
                     if (store.streakDays > 0) {
                         Spacer(Modifier.width(14.dp))
                         Text("🔥 ${store.streakDays}", color = p.text, fontSize = 16.sp,
-                            fontWeight = FontWeight.Black, fontFamily = Nunito)
+                            fontWeight = FontWeight.Black, fontFamily = GameFont)
                     }
                 }
                 Row {
@@ -649,17 +677,17 @@ private fun MenuScreen(
             Image(
                 painterResource(R.drawable.logo), contentDescription = null,
                 modifier = Modifier.size(104.dp).align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(14.dp)).border(3.dp, p.text, RoundedCornerShape(14.dp))
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "ArrowManga", color = p.text, fontSize = 38.sp,
-                fontWeight = FontWeight.Black, fontFamily = Nunito,
+                "ArrowManga", color = p.text, fontSize = 44.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Text(
-                "500 levels of arrow escape", color = p.textSecondary, fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                "500 levels of arrow escape!", color = p.primary, fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
@@ -685,20 +713,16 @@ private fun MenuScreen(
                         modifier = Modifier.width(54.dp)
                     ) {
                         Box(
-                            Modifier.size(50.dp).clip(RoundedCornerShape(14.dp))
+                            Modifier.size(50.dp).clip(RoundedCornerShape(8.dp))
                                 .background(
                                     when {
-                                        selected -> p.primary
+                                        selected -> BlockedRed
                                         type == LevelType.GOD -> Color(0xFF8E24AA).copy(alpha = 0.85f)
                                         type == LevelType.BOSS -> Color(0xFFFF6D00).copy(alpha = 0.85f)
                                         else -> p.surface
                                     }
                                 )
-                                .border(
-                                    if (selected) 3.dp else 1.dp,
-                                    if (selected) p.primaryDark else p.surfaceLight,
-                                    RoundedCornerShape(14.dp)
-                                )
+                                .border(2.5.dp, p.text, RoundedCornerShape(8.dp))
                                 .alpha(if (unlocked) 1f else 0.45f)
                                 .clickable {
                                     audio.click()
@@ -711,15 +735,15 @@ private fun MenuScreen(
                                 if (unlocked) "$lvl" else "🔒",
                                 color = if (selected || type.isSpecial) Color.White else p.text,
                                 fontSize = if (unlocked) 16.sp else 13.sp,
-                                fontWeight = FontWeight.Black, fontFamily = Nunito
+                                fontWeight = FontWeight.Black, fontFamily = GameFont
                             )
                         }
                         Spacer(Modifier.height(3.dp))
                         when {
                             type == LevelType.GOD -> Text("GOD", color = Color(0xFF8E24AA),
-                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = GameFont)
                             type == LevelType.BOSS -> Text("BOSS", color = Color(0xFFFF6D00),
-                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = GameFont)
                             (store.stars[lvl] ?: 0) > 0 ->
                                 StarsRow(p, store.stars[lvl] ?: 0, size = 10)
                             else -> Text(" ", fontSize = 10.sp)
@@ -730,45 +754,49 @@ private fun MenuScreen(
             Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
                 lockedMsg?.let {
                     Text(it, color = BlockedRed, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                        fontWeight = FontWeight.Bold, fontFamily = GameFont)
                 }
             }
 
             Spacer(Modifier.weight(1f))
             // Big Play button
             val type = levelTypeFor(store.currentLevel)
-            Box(
-                Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(24.dp))
+            Box(Modifier.fillMaxWidth().height(92.dp)) {
+              Box(Modifier.matchParentSize().padding(start = 5.dp, top = 5.dp)
+                  .background(p.text, RoundedCornerShape(12.dp)))
+              Box(
+                Modifier.matchParentSize().padding(end = 5.dp, bottom = 5.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
-                        Brush.horizontalGradient(
-                            when (type) {
-                                LevelType.GOD -> listOf(Color(0xFF8E24AA), Color(0xFF5E35B1))
-                                LevelType.BOSS -> listOf(Color(0xFFFF6D00), Color(0xFFE65100))
-                                else -> listOf(p.primary, Color(0xFF7A8972))
-                            }
-                        )
+                        when (type) {
+                            LevelType.GOD -> Color(0xFF7C3AED)
+                            LevelType.BOSS -> Color(0xFFFF6D00)
+                            else -> BlockedRed
+                        }
                     )
+                    .border(3.dp, p.text, RoundedCornerShape(12.dp))
                     .clickable { audio.click(); onPlay() },
                 contentAlignment = Alignment.Center
-            ) {
+              ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("▶  Play Now", color = Color.White, fontSize = 26.sp,
-                        fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    Text("▶  PLAY NOW!", color = Color.White, fontSize = 30.sp,
+                        fontWeight = FontWeight.Black, fontFamily = GameFont)
                     Text(
                         "Level ${store.currentLevel}" +
                             (if (type.isSpecial) " • ${type.label}" else "") +
                             " • ${difficultyLabelFor(store.currentLevel)}",
                         color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold, fontFamily = Nunito
+                        fontWeight = FontWeight.Bold, fontFamily = GameFont
                     )
                 }
+              }
             }
             Spacer(Modifier.height(18.dp))
             Text(
                 "Progress: ${store.stars.size}/500 levels cleared" +
                     if (store.streakDays > 1) "  •  ${store.streakDays}-day streak" else "",
                 color = p.textSecondary, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Spacer(Modifier.height(8.dp))
@@ -791,17 +819,17 @@ private fun LevelSelectScreen(
             IconChip(p, "←") { audio.click(); onBack() }
             Spacer(Modifier.width(14.dp))
             Column {
-                Text("Select Level", color = p.text, fontSize = 24.sp,
-                    fontWeight = FontWeight.Black, fontFamily = Nunito)
+                Text("Select Level", color = p.text, fontSize = 28.sp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
                 Text("${store.stars.size}/500 cleared • ${store.coins} coins",
                     color = p.textSecondary, fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold, fontFamily = Nunito)
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
             }
         }
         Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
             lockedMsg?.let {
                 Text(it, color = BlockedRed, fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                    fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
         }
         val gridState = rememberLazyGridState(
@@ -819,16 +847,16 @@ private fun LevelSelectScreen(
                 val type = levelTypeFor(lvl)
                 val stars = store.stars[lvl] ?: 0
                 Column(
-                    Modifier.aspectRatio(0.82f).clip(RoundedCornerShape(16.dp))
+                    Modifier.aspectRatio(0.82f).clip(RoundedCornerShape(8.dp))
                         .background(
                             when {
-                                lvl == store.currentLevel -> p.primary
+                                lvl == store.currentLevel -> BlockedRed
                                 type == LevelType.GOD -> Color(0xFF8E24AA).copy(alpha = 0.85f)
                                 type == LevelType.BOSS -> Color(0xFFFF6D00).copy(alpha = 0.85f)
                                 else -> p.surface
                             }
                         )
-                        .border(1.dp, p.surfaceLight.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        .border(2.5.dp, p.text, RoundedCornerShape(8.dp))
                         .alpha(if (unlocked) 1f else 0.45f)
                         .clickable {
                             audio.click()
@@ -843,12 +871,12 @@ private fun LevelSelectScreen(
                         if (unlocked) "$lvl" else "🔒",
                         color = if (lvl == store.currentLevel || type.isSpecial) Color.White else p.text,
                         fontSize = if (unlocked) 18.sp else 15.sp,
-                        fontWeight = FontWeight.Black, fontFamily = Nunito
+                        fontWeight = FontWeight.Black, fontFamily = GameFont
                     )
                     when {
                         type.isSpecial -> Text(
                             type.label.uppercase(), color = Color.White,
-                            fontSize = 9.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                            fontSize = 9.sp, fontWeight = FontWeight.Black, fontFamily = GameFont
                         )
                         stars > 0 -> StarsRow(p, stars, size = 11)
                         else -> Text(" ", fontSize = 11.sp)
@@ -875,94 +903,99 @@ private fun SettingsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconChip(p, "←") { audio.click(); onBack() }
             Spacer(Modifier.width(14.dp))
-            Text("Settings", color = p.text, fontSize = 24.sp,
-                fontWeight = FontWeight.Black, fontFamily = Nunito)
+            Text("Settings", color = p.text, fontSize = 28.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
         }
         Spacer(Modifier.height(22.dp))
 
         @Composable
         fun ToggleRow(label: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(p.surface).padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(label, color = p.text, fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold, fontFamily = Nunito)
-                    Text(sub, color = p.textSecondary, fontSize = 13.sp, fontFamily = Nunito)
+                    Text(label, color = p.text, fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
+                    Text(sub, color = p.textSecondary, fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium, fontFamily = GameFont)
                 }
                 Switch(checked = value, onCheckedChange = { audio.click(); onChange(it) })
             }
             Spacer(Modifier.height(10.dp))
         }
 
-        ToggleRow("Dark mode", "Sage dark theme", dark) { store.setDark(it) }
-        ToggleRow("Sound effects", "Clicks and arrow swooshes", store.soundOn) { store.setSound(it) }
+        ToggleRow("Dark mode", "Ink navy manga theme", dark) { store.setDark(it) }
+        ToggleRow("Sound effects", "Clicks, swooshes and wrong-move daaang", store.soundOn) { store.setSound(it) }
         ToggleRow("Music", "Calm underwater background loop", store.musicOn) { store.setMusic(it) }
         ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
 
         Spacer(Modifier.height(12.dp))
         Text("Your progress", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = Nunito)
+            fontWeight = FontWeight.Black, fontFamily = GameFont)
         Spacer(Modifier.height(8.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(p.surface).padding(16.dp)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
+                .padding(16.dp)
         ) {
-            Text("Levels cleared: ${store.stars.size} / 500", color = p.text, fontFamily = Nunito)
+            Text("Levels cleared: ${store.stars.size} / 500", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
             Text("Coins: ${store.coins}   •   Total score: ${store.totalScore}",
-                color = p.text, fontFamily = Nunito)
+                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
             Text("Current level: ${store.currentLevel}   •   Streak: ${store.streakDays} day(s)",
-                color = p.text, fontFamily = Nunito)
+                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
         }
 
         Spacer(Modifier.height(22.dp))
         Text("Updates", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = Nunito)
+            fontWeight = FontWeight.Black, fontFamily = GameFont)
         Spacer(Modifier.height(8.dp))
         if (BuildConfig.ENABLE_UPDATE_CHECK) {
             Button(
                 onClick = { audio.click(); onCheckUpdate() },
                 enabled = !checkingUpdate,
-                colors = ButtonDefaults.buttonColors(containerColor = p.primary),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text)
             ) {
                 Text(
                     if (checkingUpdate) "Checking…" else "Check for updates",
-                    fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = Nunito
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = GameFont
                 )
             }
         } else {
             Text("Updates are delivered through the Play Store.",
-                color = p.textSecondary, fontFamily = Nunito)
+                color = p.textSecondary, fontFamily = GameFont)
         }
         Spacer(Modifier.height(8.dp))
         Text("ArrowManga v${BuildConfig.VERSION_NAME}", color = p.textSecondary,
-            fontSize = 13.sp, fontFamily = Nunito)
+            fontSize = 13.sp, fontFamily = GameFont)
 
         Spacer(Modifier.height(22.dp))
         Text("Credits", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = Nunito)
+            fontWeight = FontWeight.Black, fontFamily = GameFont)
         Spacer(Modifier.height(8.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(p.surface).padding(16.dp)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
+                .padding(16.dp)
         ) {
             Text(
                 "ArrowManga is a Kotlin/Jetpack Compose port of the open-source " +
                     "arrow-escape game by gtxPrime, used under the MIT License. " +
                     "Game logic, levels, artwork and sounds are credited to the " +
                     "original project.",
-                color = p.text, fontSize = 14.sp, fontFamily = Nunito
+                color = p.text, fontSize = 14.sp, fontFamily = GameFont
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 "github.com/gtxPrime/arrow-escape",
                 color = p.primary, fontSize = 14.sp,
-                fontWeight = FontWeight.Bold, fontFamily = Nunito,
+                fontWeight = FontWeight.Bold, fontFamily = GameFont,
                 modifier = Modifier.clickable {
                     runCatching {
                         context.startActivity(
@@ -972,8 +1005,8 @@ private fun SettingsScreen(
                 }
             )
             Spacer(Modifier.height(8.dp))
-            Text("Font: Nunito (SIL Open Font License).",
-                color = p.textSecondary, fontSize = 13.sp, fontFamily = Nunito)
+            Text("Font: Fredoka (SIL Open Font License).",
+                color = p.textSecondary, fontSize = 13.sp, fontFamily = GameFont)
         }
         Spacer(Modifier.height(28.dp))
     }
@@ -1067,7 +1100,7 @@ private fun GameScreen(
             session.blocked = setOfNotNull(index, partner)
             session.lives--
             session.livesLost++
-            audio.click()
+            audio.daaang()
             vibrate()
             scope.launch {
                 shake.snapTo(0f)
@@ -1092,11 +1125,19 @@ private fun GameScreen(
         session.sliding = session.sliding + outcome.toMap()
         for ((idx, info) in outcome) {
             session.slideProgress[idx] = 0f
-            val travelCells = level.arrows[idx].path.size + info.route.size - 1
-            val duration = (travelCells * 55).coerceIn(280, 1200)
+            // Whole bent arrow travels its exit route (deflector turns
+            // included) and keeps going until the tail is fully past
+            // the board/screen edge; only then is it removed
+            // (finishExit). Locked 2026-12-20: tap must visibly slide
+            // out with animation, never disappear instantly.
+            val travelCells = exitTravelCells(level.arrows[idx].path.size, info.route.size)
+            val duration = (travelCells * 75).coerceIn(520, 1500)
             scope.launch {
                 val anim = Animatable(0f)
-                anim.animateTo(1f, tween(duration, easing = LinearEasing)) {
+                anim.animateTo(
+                    1f,
+                    tween(duration, easing = CubicBezierEasing(0.45f, 0f, 0.85f, 0.60f))
+                ) {
                     session.slideProgress[idx] = value
                 }
                 finishExit(idx)
@@ -1123,7 +1164,10 @@ private fun GameScreen(
             delay(1000)
             if (session.status != GameStatus.PLAYING || session.paused) break
             session.timeLeft--
-            if (session.timeLeft <= 0) {
+            if (session.timeLeft <= 0 &&
+                !(session.sliding.isNotEmpty() &&
+                    session.remaining.all { it in session.sliding })
+            ) {
                 session.gameOverReason = "Time's up!"
                 session.status = GameStatus.GAME_OVER
                 vibrate()
@@ -1141,13 +1185,13 @@ private fun GameScreen(
                 Text(
                     "Level ${level.number}" + if (type.isSpecial) "  •  ${type.label}" else "",
                     color = p.text, fontSize = 21.sp,
-                    fontWeight = FontWeight.Black, fontFamily = Nunito
+                    fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
                 Text(
                     "${level.name} • ${level.difficultyLabel} • " +
                         "${session.remaining.size} arrows left",
                     color = p.textSecondary, fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold, fontFamily = Nunito
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
             }
             CoinCounter(p, store.coins)
@@ -1168,7 +1212,7 @@ private fun GameScreen(
                     Text(
                         if (i < session.lives) "♥" else "♡",
                         color = if (i < session.lives) BlockedRed else p.heartEmpty,
-                        fontSize = 24.sp, fontFamily = Nunito
+                        fontSize = 24.sp, fontFamily = GameFont
                     )
                 }
             }
@@ -1177,18 +1221,18 @@ private fun GameScreen(
                 Text(
                     "⏱ %d:%02d".format(t / 60, t % 60),
                     color = if (t <= 10) BlockedRed else p.text,
-                    fontSize = 18.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                    fontSize = 18.sp, fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
             } else if (type.isSpecial) {
                 Text(
                     type.label.uppercase(),
                     color = if (type == LevelType.GOD) Color(0xFF8E24AA) else Color(0xFFFF6D00),
-                    fontSize = 15.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                    fontSize = 15.sp, fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
             }
             Text(
                 "Moves ${session.moves}", color = p.textSecondary, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, fontFamily = Nunito
+                fontWeight = FontWeight.Bold, fontFamily = GameFont
             )
         }
         if (level.number <= 3) {
@@ -1196,7 +1240,7 @@ private fun GameScreen(
             Text(
                 "Tap an arrow whose path to the edge is clear. Blocked taps cost a life!",
                 color = p.textSecondary, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1205,7 +1249,7 @@ private fun GameScreen(
             Text(
                 "No moves left — every arrow is blocked. Restart to try again.",
                 color = BlockedRed, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, fontFamily = Nunito,
+                fontWeight = FontWeight.Bold, fontFamily = GameFont,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1224,24 +1268,28 @@ private fun GameScreen(
         }
         Text(
             "Pinch to zoom • drag to pan", color = p.textSecondary, fontSize = 11.sp,
-            fontFamily = Nunito, modifier = Modifier.align(Alignment.CenterHorizontally)
+            fontFamily = GameFont, modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
-                onClick = ::useHint, modifier = Modifier.weight(1f).height(52.dp),
-                shape = RoundedCornerShape(16.dp)
+                onClick = ::useHint, modifier = Modifier.weight(1f).height(56.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface)
             ) {
-                Text("💡 Hint", color = p.text, fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                Text("💡 Hint", color = p.text, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
             OutlinedButton(
                 onClick = { audio.click(); restartKey++ },
-                modifier = Modifier.weight(1f).height(52.dp),
-                shape = RoundedCornerShape(16.dp)
+                modifier = Modifier.weight(1f).height(56.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface)
             ) {
-                Text("↻ Restart", color = p.text, fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                Text("↻ Restart", color = p.text, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -1250,21 +1298,22 @@ private fun GameScreen(
     // Dialogs
     if (session.paused && session.status == GameStatus.PLAYING) {
         AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
             onDismissRequest = { session.paused = false },
-            title = { Text("Paused", fontFamily = Nunito, fontWeight = FontWeight.Black) },
-            text = { Text("Level ${level.number} • ${session.remaining.size} arrows left", fontFamily = Nunito) },
+            title = { Text("Paused", fontFamily = GameFont, fontWeight = FontWeight.Black) },
+            text = { Text("Level ${level.number} • ${session.remaining.size} arrows left", fontFamily = GameFont) },
             confirmButton = {
                 Button(onClick = { audio.click(); session.paused = false }) {
-                    Text("Resume", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                    Text("Resume", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { audio.click(); session.paused = false; restartKey++ }) {
-                        Text("Restart", fontFamily = Nunito)
+                        Text("Restart", fontFamily = GameFont)
                     }
                     TextButton(onClick = { audio.click(); onHome() }) {
-                        Text("Home", fontFamily = Nunito)
+                        Text("Home", fontFamily = GameFont)
                     }
                 }
             }
@@ -1272,11 +1321,12 @@ private fun GameScreen(
     }
     if (session.status == GameStatus.WON) {
         AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
             onDismissRequest = {},
             title = {
                 Text(
                     if (level.number >= 500) "🏆 You finished all 500 levels!" else "🎉 Level Complete!",
-                    fontFamily = Nunito, fontWeight = FontWeight.Black
+                    fontFamily = GameFont, fontWeight = FontWeight.Black
                 )
             },
             text = {
@@ -1285,30 +1335,30 @@ private fun GameScreen(
                     StarsRow(p, session.winStars, size = 40)
                     Spacer(Modifier.height(10.dp))
                     Text("Score +${session.winScore}   •   Coins +${session.winScore}",
-                        fontFamily = Nunito, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        fontFamily = GameFont, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("Moves ${session.moves} • Lives left ${session.lives}",
-                        fontFamily = Nunito, color = p.textSecondary)
+                        fontFamily = GameFont, color = p.textSecondary)
                 }
             },
             confirmButton = {
                 if (level.number < 500) {
                     Button(onClick = { audio.click(); onNext(level.number + 1) }) {
-                        Text("Next ▶", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                        Text("Next ▶", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Button(onClick = { audio.click(); onHome() }) {
-                        Text("Home", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                        Text("Home", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                     }
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { audio.click(); restartKey++ }) {
-                        Text("Replay", fontFamily = Nunito)
+                        Text("Replay", fontFamily = GameFont)
                     }
                     if (level.number < 500) {
                         TextButton(onClick = { audio.click(); onHome() }) {
-                            Text("Home", fontFamily = Nunito)
+                            Text("Home", fontFamily = GameFont)
                         }
                     }
                 }
@@ -1317,22 +1367,23 @@ private fun GameScreen(
     }
     if (session.status == GameStatus.GAME_OVER) {
         AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
             onDismissRequest = {},
-            title = { Text("💔 Game Over", fontFamily = Nunito, fontWeight = FontWeight.Black) },
+            title = { Text("💔 Game Over", fontFamily = GameFont, fontWeight = FontWeight.Black) },
             text = {
                 Text(
                     "${session.gameOverReason}\n${session.remaining.size} arrows were left on level ${level.number}.",
-                    fontFamily = Nunito
+                    fontFamily = GameFont
                 )
             },
             confirmButton = {
                 Button(onClick = { audio.click(); restartKey++ }) {
-                    Text("↻ Retry", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                    Text("↻ Retry", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { audio.click(); onHome() }) {
-                    Text("Home", fontFamily = Nunito)
+                    Text("Home", fontFamily = GameFont)
                 }
             }
         )
@@ -1340,27 +1391,28 @@ private fun GameScreen(
     var deadlockDismissed by remember(level.number, restartKey) { mutableStateOf(false) }
     if (session.status == GameStatus.DEADLOCKED && !deadlockDismissed) {
         AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
             onDismissRequest = { deadlockDismissed = true },
-            title = { Text("🧩 Deadlock!", fontFamily = Nunito, fontWeight = FontWeight.Black) },
+            title = { Text("🧩 Deadlock!", fontFamily = GameFont, fontWeight = FontWeight.Black) },
             text = {
                 Text(
                     "Every remaining arrow is blocked. Restart the level and " +
                         "try a different order.",
-                    fontFamily = Nunito
+                    fontFamily = GameFont
                 )
             },
             confirmButton = {
                 Button(onClick = { audio.click(); restartKey++ }) {
-                    Text("↻ Restart", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                    Text("↻ Restart", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { audio.click(); deadlockDismissed = true }) {
-                        Text("Look at board", fontFamily = Nunito)
+                        Text("Look at board", fontFamily = GameFont)
                     }
                     TextButton(onClick = { audio.click(); onHome() }) {
-                        Text("Home", fontFamily = Nunito)
+                        Text("Home", fontFamily = GameFont)
                     }
                 }
             }
@@ -1369,6 +1421,14 @@ private fun GameScreen(
 }
 
 // ---------------------------------------------------------------- board canvas
+
+/**
+ * Cells an exiting arrow travels: head crosses [routeSize] route cells
+ * to outside the grid, then the whole [pathSize]-long body follows, plus
+ * 2 spare cells so the tail clears the board/screen edge completely.
+ */
+private fun exitTravelCells(pathSize: Int, routeSize: Int): Int =
+    pathSize + routeSize + 2
 
 @Composable
 private fun Board(
@@ -1393,10 +1453,11 @@ private fun Board(
     }
 
     BoxWithConstraints(
+        // No clip here: exiting arrows must slide visibly beyond the
+        // board edge (background/border shapes stay rounded).
         Modifier.fillMaxSize()
-            .clip(RoundedCornerShape(20.dp))
-            .background(p.surface.copy(alpha = if (p.dark) 0.55f else 0.65f))
-            .border(1.dp, p.surfaceLight.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .background(p.surface, RoundedCornerShape(12.dp))
+            .border(3.dp, p.text, RoundedCornerShape(12.dp))
     ) {
         val boardDp = minOf(maxWidth, maxHeight)
         Box(
@@ -1443,7 +1504,7 @@ private fun Board(
                 } else level.mask
                 for (cell in maskCells) {
                     drawCircle(
-                        p.surfaceLight.copy(alpha = if (p.dark) 0.35f else 0.45f),
+                        p.primary.copy(alpha = if (p.dark) 0.30f else 0.18f),
                         radius = cellPx * 0.075f, center = centerOf(cell)
                     )
                 }
@@ -1493,14 +1554,33 @@ private fun Board(
                     } else {
                         val progress = session.slideProgress[idx] ?: 0f
                         val spine = arrow.path.reversed() + info.route
-                        val travel = progress * (spine.size - 1)
+                        val travel = progress *
+                            exitTravelCells(arrow.path.size, info.route.size)
                         fun pointAt(coord: Float): Offset {
-                            val clamped = coord.coerceIn(0f, (spine.size - 1).toFloat())
-                            val i = clamped.toInt().coerceAtMost(spine.size - 2)
-                            val f = clamped - i
-                            val a = centerOf(spine[i])
-                            val b = centerOf(spine[i + 1])
-                            return a + (b - a) * f
+                            // Extrapolate past the spine end along the
+                            // final exit direction (after any deflector
+                            // turn) so the whole arrow leaves the
+                            // board/screen instead of clamping/shrinking.
+                            val last = (spine.size - 1).toFloat()
+                            return when {
+                                coord <= 0f -> {
+                                    val a = centerOf(spine[0])
+                                    val b = centerOf(spine[1])
+                                    a + (a - b) * (-coord)
+                                }
+                                coord >= last -> {
+                                    val a = centerOf(spine[spine.size - 2])
+                                    val b = centerOf(spine.last())
+                                    b + (b - a) * (coord - last)
+                                }
+                                else -> {
+                                    val i = coord.toInt().coerceAtMost(spine.size - 2)
+                                    val f = coord - i
+                                    val a = centerOf(spine[i])
+                                    val b = centerOf(spine[i + 1])
+                                    a + (b - a) * f
+                                }
+                            }
                         }
                         positions = arrow.path.indices.map { i ->
                             pointAt((arrow.path.size - 1 - i) + travel)
@@ -1531,7 +1611,7 @@ private fun Board(
                     if (isHint) {
                         drawArrowShape(
                             pts, headVec, cellPx,
-                            CoinGold.copy(alpha = pulseAlpha), widthScale = 1.9f
+                            CoinGold.copy(alpha = pulseAlpha), widthScale = 2.1f
                         )
                     }
                     drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
@@ -1541,7 +1621,13 @@ private fun Board(
     }
 }
 
-/** Thick rounded body (tail to head) plus a triangular arrowhead. [pts] is head-first. */
+/**
+ * Thin clean line body (tail to head) plus a small triangular arrowhead.
+ * Locked 2026-12-20 from user reference: stroke ~0.20 x cell (was 0.34,
+ * "dherai moto"), small head, rounded joins/caps, generous space between
+ * parallel lines. Tap hit area is separate (full cell) and unchanged.
+ * [pts] is head-first.
+ */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     pts: List<Offset>, headVec: Offset, cellPx: Float, color: Color, widthScale: Float
 ) {
@@ -1554,15 +1640,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     drawPath(
         body, color,
         style = Stroke(
-            width = cellPx * 0.34f * widthScale,
+            width = cellPx * 0.20f * widthScale,
             cap = StrokeCap.Round, join = StrokeJoin.Round
         )
     )
     val head = pts.first()
     val perp = Offset(-headVec.y, headVec.x)
-    val tip = head + headVec * cellPx * 0.44f * widthScale.coerceAtMost(1.25f)
-    val base = head - headVec * cellPx * 0.16f
-    val half = cellPx * 0.30f * widthScale.coerceAtMost(1.25f)
+    val tip = head + headVec * cellPx * 0.34f * widthScale.coerceAtMost(1.30f)
+    val base = head - headVec * cellPx * 0.04f
+    val half = cellPx * 0.21f * widthScale.coerceAtMost(1.30f)
     drawPath(
         Path().apply {
             moveTo(tip.x, tip.y)

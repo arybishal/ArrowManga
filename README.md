@@ -4,7 +4,7 @@ A casual grid puzzle game — slide arrows out of the grid. Tap an arrow:
 if its exit path to the edge is clear, it slides out. Blocked tap costs
 one of 3 hearts. Clear every arrow to win.
 
-## Features (v0.2.0)
+## Features (v0.3.0)
 
 - **500 pre-generated, verified solvable levels** (`assets/levels.bin`)
 - Tutorial (1–3), Normal, **Boss** (every cycle pos 4) and **God** (pos 7)
@@ -13,21 +13,25 @@ one of 3 hearts. Clear every arrow to win.
 - **Color-paired arrows** that must clear together
 - Timed God (>100) and Boss (>200) levels, hearts + star ratings,
   coins, streak, score
+- Animated slide-out exit past the board edge
+- Loud "daaang" alert sound on a wrong/blocked tap
+- Thin clean line arrows with small heads (v0.2.1, per player feedback)
 - Pinch zoom + pan, hint, restart, pause
-- Sage-green earthy palette with dark/light themes, Nunito font
+- Anime/manga UI: white page, ink panel borders, halftone + speed
+  lines, red/blue accents, Fredoka gaming font, ink-navy dark mode
 - Sound effects + background music toggles, progress saved on device
 - In-app update check from GitHub Releases (github flavor): updates
   install over the old app, no uninstall, no data loss
 
 ## Credits / License
 
-ArrowManga v0.2.0 is a Kotlin/Jetpack Compose port of
+ArrowManga is a Kotlin/Jetpack Compose port of
 [gtxPrime/arrow-escape](https://github.com/gtxPrime/arrow-escape)
 (Flutter/Flame), including its assets (levels, logo, audio) and game
 logic, used under the MIT License. Full credit to the original author —
 please visit and star the original repository.
 
-Nunito font © The Nunito Project Authors, SIL Open Font License 1.1.
+Fredoka font © The Fredoka Project Authors, SIL Open Font License 1.1.
 
 ## Tech
 
