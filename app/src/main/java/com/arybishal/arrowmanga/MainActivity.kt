@@ -1,505 +1,1575 @@
 package com.arybishal.arrowmanga
 
+/*
+ * ArrowManga v0.2.0 — Kotlin/Jetpack Compose port of the open-source
+ * gtxPrime/arrow-escape game (MIT License, ported with authorization;
+ * credit in Settings). Game logic lives in Levels.kt, self-update in
+ * Update.kt. All 500 levels ship in assets/levels.bin (LVLB v2).
+ */
+
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.SoundPool
+import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.*
+import java.time.LocalDate
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
 
-val Navy = Color(0xFF111111) // manga ink
-val Bg = Color(0xFFFFFFFF)
-val HeartRed = Color(0xFFFF3B5C)
-val Teal = Color(0xFF0E7C6B)
-val Muted = Color(0xFF5B6B8C)
+// ---------------------------------------------------------------- palette
 
-class Progress(context: Context) {
-    private val prefs = context.getSharedPreferences("arrowmanga", Context.MODE_PRIVATE)
-    var unlocked: Int
-        get() = prefs.getInt("unlocked", 1)
-        set(v) = prefs.edit().putInt("unlocked", v).apply()
-    fun stars(level: Int): Int = prefs.getInt("stars_$level", 0)
-    fun setStars(level: Int, s: Int) {
-        if (s > stars(level)) prefs.edit().putInt("stars_$level", s).apply()
-    }
-    var sound: Boolean
-        get() = prefs.getBoolean("sound", true)
-        set(v) = prefs.edit().putBoolean("sound", v).apply()
-    var vibration: Boolean
-        get() = prefs.getBoolean("vibration", true)
-        set(v) = prefs.edit().putBoolean("vibration", v).apply()
+private val Nunito = FontFamily(
+    Font(R.font.nunito, FontWeight.Normal),
+    Font(R.font.nunito, FontWeight.SemiBold),
+    Font(R.font.nunito, FontWeight.Bold),
+    Font(R.font.nunito, FontWeight.ExtraBold),
+    Font(R.font.nunito, FontWeight.Black)
+)
+
+private data class Palette(
+    val dark: Boolean,
+    val bg: Color, val bgEnd: Color, val surface: Color, val surfaceLight: Color,
+    val primary: Color, val primaryDark: Color, val text: Color, val textSecondary: Color,
+    val arrow: Color, val heartEmpty: Color
+)
+
+private fun palette(dark: Boolean) = if (dark) Palette(
+    dark = true,
+    bg = Color(0xFF1E231C), bgEnd = Color(0xFF141912), surface = Color(0xFF2A3027),
+    surfaceLight = Color(0xFF3D473A), primary = Color(0xFF829079),
+    primaryDark = Color(0xFF3C4636), text = Color(0xFFECF0EB),
+    textSecondary = Color(0xFFBDC7B9), arrow = Color(0xFFECF0EB),
+    heartEmpty = Color(0xFF3D473A)
+) else Palette(
+    dark = false,
+    bg = Color(0xFFF2EFEA), bgEnd = Color(0xFFE2DFDA), surface = Color.White,
+    surfaceLight = Color(0xFFA8B5A2), primary = Color(0xFF5E6B56),
+    primaryDark = Color(0xFF3C4636), text = Color(0xFF3C4636),
+    textSecondary = Color(0xFF5E6B56), arrow = Color(0xFF3C4636),
+    heartEmpty = Color(0xFFD3CFC9)
+)
+
+/** 12 maximally distinct color-pair colors (light / dark variants). */
+private val GroupColorsLight = listOf(
+    0xFFE50914, 0xFF0055FF, 0xFF00A859, 0xFF8E24AA, 0xFFFF6D00, 0xFF00B4D8,
+    0xFFFF2A8D, 0xFFFFA000, 0xFF558B2F, 0xFF00897B, 0xFF3D5AFE, 0xFFC2185B
+).map { Color(it) }
+private val GroupColorsDark = listOf(
+    0xFFFF2A4B, 0xFF2979FF, 0xFF00E676, 0xFFD500F9, 0xFFFF8B00, 0xFF00E5FF,
+    0xFFFF52A1, 0xFFFFD600, 0xFFAEEA00, 0xFF1DE9B6, 0xFF7575FF, 0xFFFF4081
+).map { Color(it) }
+
+private fun groupColor(p: Palette, group: Int): Color {
+    val list = if (p.dark) GroupColorsDark else GroupColorsLight
+    return list[((group % list.size) + list.size) % list.size]
 }
+
+private val BlockedRed = Color(0xFFE50914)
+private val CoinGold = Color(0xFFF1C40F)
+
+// ---------------------------------------------------------------- progress store
+
+private class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("arrowmanga_progress", Context.MODE_PRIVATE)
+
+    var coins by mutableIntStateOf(prefs.getInt("coins", 0))
+    var totalScore by mutableIntStateOf(prefs.getInt("totalScore", 0))
+    var currentLevel by mutableIntStateOf(prefs.getInt("currentLevel", 1).coerceIn(1, 500))
+    var highestUnlocked by mutableIntStateOf(prefs.getInt("highestUnlockedLevel", 1).coerceIn(1, 500))
+    var streakDays by mutableIntStateOf(prefs.getInt("streakDays", 0))
+    var stars by mutableStateOf<Map<Int, Int>>(parseStars(prefs.getString("stars", "") ?: ""))
+    var soundOn by mutableStateOf(prefs.getBoolean("soundEnabled", true))
+    var musicOn by mutableStateOf(prefs.getBoolean("musicEnabled", true))
+    var vibrationOn by mutableStateOf(prefs.getBoolean("vibrationEnabled", true))
+    /** 0 = follow system, 1 = light, 2 = dark. */
+    var themeMode by mutableIntStateOf(prefs.getInt("themeMode", 0))
+
+    init { recordDailyPlay() }
+
+    private fun parseStars(raw: String): Map<Int, Int> =
+        raw.split(",").mapNotNull { part ->
+            val kv = part.split(":")
+            if (kv.size == 2) kv[0].toIntOrNull()?.let { l -> kv[1].toIntOrNull()?.let { l to it } }
+            else null
+        }.toMap()
+
+    private fun save() {
+        prefs.edit()
+            .putInt("coins", coins).putInt("totalScore", totalScore)
+            .putInt("currentLevel", currentLevel)
+            .putInt("highestUnlockedLevel", highestUnlocked)
+            .putInt("streakDays", streakDays)
+            .putString("stars", stars.entries.joinToString(",") { "${it.key}:${it.value}" })
+            .putBoolean("soundEnabled", soundOn).putBoolean("musicEnabled", musicOn)
+            .putBoolean("vibrationEnabled", vibrationOn).putInt("themeMode", themeMode)
+            .apply()
+    }
+
+    private fun recordDailyPlay() {
+        val today = LocalDate.now().toEpochDay()
+        val last = prefs.getLong("lastPlayedDay", -1L)
+        if (last == today) return
+        streakDays = if (last == today - 1) streakDays + 1 else 1
+        prefs.edit().putLong("lastPlayedDay", today).apply()
+        save()
+    }
+
+    fun selectLevel(level: Int) {
+        if (level in 1..highestUnlocked) { currentLevel = level; save() }
+    }
+
+    /** Records a win; returns stars to score. Coins mirror the score. */
+    fun recordComplete(level: Int, livesLost: Int, livesRemaining: Int): Pair<Int, Int> {
+        val earnedStars = starsFor(livesLost)
+        val score = scoreFor(level, livesRemaining)
+        if (earnedStars > (stars[level] ?: 0)) stars = stars + (level to earnedStars)
+        totalScore += score
+        coins += score
+        highestUnlocked = maxOf(highestUnlocked, minOf(500, level + 1))
+        if (level >= currentLevel) currentLevel = minOf(500, level + 1)
+        save()
+        return earnedStars to score
+    }
+
+    fun setSound(v: Boolean) { soundOn = v; save() }
+    fun setMusic(v: Boolean) { musicOn = v; save() }
+    fun setVibration(v: Boolean) { vibrationOn = v; save() }
+    fun setDark(dark: Boolean) { themeMode = if (dark) 2 else 1; save() }
+}
+
+// ---------------------------------------------------------------- audio
+
+private class Audio(context: Context) {
+    private val appContext = context.applicationContext
+    private val pool = SoundPool.Builder()
+        .setMaxStreams(6)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        ).build()
+    private var clickId = 0
+    private var swooshId = 0
+    private var music: MediaPlayer? = null
+    var soundOn = true
+    var musicOn = true
+
+    init {
+        runCatching {
+            appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/swoosh_18.mp3").use { swooshId = pool.load(it, 1) }
+        }
+    }
+
+    fun click() { if (soundOn && clickId != 0) pool.play(clickId, 0.7f, 0.7f, 1, 0, 1f) }
+    fun swoosh() { if (soundOn && swooshId != 0) pool.play(swooshId, 0.9f, 0.9f, 1, 0, 1f) }
+
+    fun startMusic() {
+        if (!musicOn) return
+        runCatching {
+            if (music == null) {
+                val afd = appContext.assets.openFd("audio/underwater.mp3")
+                music = MediaPlayer().apply {
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    isLooping = true
+                    setVolume(0.35f, 0.35f)
+                    prepare()
+                }
+            }
+            if (music?.isPlaying != true) music?.start()
+        }
+    }
+
+    fun pauseMusic() { runCatching { if (music?.isPlaying == true) music?.pause() } }
+
+    fun release() {
+        runCatching { music?.release() }; music = null
+        runCatching { pool.release() }
+    }
+}
+
+// ---------------------------------------------------------------- activity / app shell
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val levels = try {
-            LevelParser.parse(assets.open("levels.json").bufferedReader().use { it.readText() })
-        } catch (_: Exception) { emptyList() }
-        setContent { App(levels) }
+        setContent { ArrowMangaApp() }
     }
 }
 
-sealed interface Screen {
-    data object Home : Screen
-    data object Levels : Screen
-    data object Settings : Screen
-    data class Game(val levelIndex: Int) : Screen
-}
+private enum class Screen { SPLASH, MENU, LEVELS, GAME, SETTINGS }
 
 @Composable
-fun App(levels: List<Level>) {
+private fun ArrowMangaApp() {
     val context = LocalContext.current
-    val progress = remember { Progress(context) }
-    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    val store = remember { Store(context) }
+    val audio = remember { Audio(context) }
+    val decoder = remember {
+        runCatching {
+            LevelDecoder(context.assets.open("levels.bin").use { it.readBytes() })
+        }.getOrNull()
+    }
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (store.themeMode) { 1 -> false; 2 -> true; else -> systemDark }
+    val p = palette(dark)
+
+    var screen by remember { mutableStateOf(Screen.SPLASH) }
+    var gameLevel by remember { mutableIntStateOf(store.currentLevel) }
+    var settingsReturn by remember { mutableStateOf(Screen.MENU) }
+
+    // In-app update (GitHub flavor only; Update.kt does the work).
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateMsg by remember { mutableStateOf<String?>(null) }
-    var downloading by remember { mutableStateOf(-1) }
+    var downloading by remember { mutableIntStateOf(-1) }
+    var checkingUpdate by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        if (!BuildConfig.ENABLE_UPDATE_CHECK) return@LaunchedEffect
-        when (val r = Updater.check()) {
-            is Updater.CheckResult.Available -> updateInfo = r.info
-            else -> Unit
+    fun checkUpdate(manual: Boolean) {
+        if (!BuildConfig.ENABLE_UPDATE_CHECK || checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            when (val r = Updater.check()) {
+                is Updater.CheckResult.Available -> updateInfo = r.info
+                is Updater.CheckResult.UpToDate ->
+                    if (manual) updateMsg = "You are on the latest version (${BuildConfig.VERSION_NAME})."
+                is Updater.CheckResult.Failed -> if (manual) updateMsg = r.message
+            }
+            checkingUpdate = false
         }
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Navy, background = Bg, surface = Color.White)) {
-        Surface(Modifier.fillMaxSize(), color = Bg) {
-            when (val s = screen) {
-                Screen.Home -> HomeScreen(levels, progress,
-                    onPlay = {
-                        val idx = (progress.unlocked - 1).coerceIn(0, maxOf(0, levels.size - 1))
-                        if (levels.isNotEmpty()) screen = Screen.Game(idx)
-                    },
-                    onLevels = { screen = Screen.Levels },
-                    onSettings = { screen = Screen.Settings })
-                Screen.Levels -> LevelSelect(levels, progress,
-                    onBack = { screen = Screen.Home },
-                    onPick = { screen = Screen.Game(it) })
-                Screen.Settings -> SettingsScreen(progress,
-                    onBack = { screen = Screen.Home },
-                    onCheckUpdate = {
-                        scope.launch {
-                            updateMsg = "Checking…"
-                            updateMsg = when (val r = Updater.check()) {
-                                is Updater.CheckResult.Available -> { updateInfo = r.info; null }
-                                is Updater.CheckResult.UpToDate -> "You are on the latest version (${BuildConfig.VERSION_NAME})."
-                                is Updater.CheckResult.Failed -> r.message
-                            }
+    LaunchedEffect(Unit) { checkUpdate(manual = false) }
+
+    // Music follows the toggle + app foreground state.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, store.musicOn) {
+        audio.musicOn = store.musicOn
+        if (store.musicOn) audio.startMusic() else audio.pauseMusic()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> if (store.musicOn) audio.startMusic()
+                Lifecycle.Event.ON_PAUSE -> audio.pauseMusic()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(Unit) { onDispose { audio.release() } }
+    LaunchedEffect(store.soundOn) { audio.soundOn = store.soundOn }
+
+    val colors = if (dark) darkColorScheme(
+        primary = p.primary, background = p.bg, surface = p.surface,
+        onPrimary = Color.White, onBackground = p.text, onSurface = p.text
+    ) else lightColorScheme(
+        primary = p.primary, background = p.bg, surface = p.surface,
+        onPrimary = Color.White, onBackground = p.text, onSurface = p.text
+    )
+    val baseType = Typography()
+    val typography = Typography(
+        headlineLarge = baseType.headlineLarge.copy(fontFamily = Nunito),
+        headlineMedium = baseType.headlineMedium.copy(fontFamily = Nunito),
+        titleLarge = baseType.titleLarge.copy(fontFamily = Nunito),
+        titleMedium = baseType.titleMedium.copy(fontFamily = Nunito),
+        bodyLarge = baseType.bodyLarge.copy(fontFamily = Nunito),
+        bodyMedium = baseType.bodyMedium.copy(fontFamily = Nunito),
+        labelLarge = baseType.labelLarge.copy(fontFamily = Nunito)
+    )
+
+    MaterialTheme(colorScheme = colors, typography = typography) {
+        Surface(Modifier.fillMaxSize(), color = p.bg) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(p.bg, p.bgEnd)))
+            ) {
+                when (screen) {
+                    Screen.SPLASH -> SplashScreen(p) { screen = Screen.MENU }
+                    Screen.MENU -> MenuScreen(
+                        p, store, audio,
+                        onPlay = { gameLevel = store.currentLevel; screen = Screen.GAME },
+                        onLevels = { screen = Screen.LEVELS },
+                        onSettings = { settingsReturn = Screen.MENU; screen = Screen.SETTINGS }
+                    )
+                    Screen.LEVELS -> LevelSelectScreen(
+                        p, store, audio,
+                        onBack = { screen = Screen.MENU },
+                        onPick = { lvl ->
+                            store.selectLevel(lvl); gameLevel = lvl; screen = Screen.GAME
                         }
-                    },
-                    updateMsg = updateMsg)
-                is Screen.Game -> {
-                    val level = levels.getOrNull(s.levelIndex)
-                    if (level == null) screen = Screen.Home
-                    else GameScreen(level, progress,
-                        hasNext = s.levelIndex + 1 < levels.size,
-                        onBack = { screen = Screen.Levels },
-                        onNext = { screen = Screen.Game(s.levelIndex + 1) },
-                        onHome = { screen = Screen.Home })
+                    )
+                    Screen.GAME -> {
+                        val level = remember(gameLevel, decoder) { decoder?.decode(gameLevel) }
+                        if (level == null) {
+                            Column(
+                                Modifier.fillMaxSize().padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text("Could not load level $gameLevel.", color = p.text)
+                                Spacer(Modifier.height(16.dp))
+                                Button(onClick = { screen = Screen.MENU }) { Text("Home") }
+                            }
+                        } else {
+                            GameScreen(
+                                p, store, audio, level,
+                                onHome = { screen = Screen.MENU },
+                                onNext = { next ->
+                                    if (next <= 500) { gameLevel = next } else screen = Screen.MENU
+                                }
+                            )
+                        }
+                    }
+                    Screen.SETTINGS -> SettingsScreen(
+                        p, store, audio, dark,
+                        checkingUpdate = checkingUpdate,
+                        onCheckUpdate = { checkUpdate(manual = true) },
+                        onBack = { screen = settingsReturn }
+                    )
+                }
+
+                updateMsg?.let { msg ->
+                    AlertDialog(
+                        onDismissRequest = { updateMsg = null },
+                        title = { Text("Update") },
+                        text = { Text(msg) },
+                        confirmButton = {
+                            TextButton(onClick = { updateMsg = null }) { Text("OK") }
+                        }
+                    )
+                }
+                updateInfo?.let { info ->
+                    AlertDialog(
+                        onDismissRequest = { if (downloading < 0) updateInfo = null },
+                        title = { Text("Update available: v${info.versionName}") },
+                        text = {
+                            Column {
+                                if (info.features.isNotEmpty()) {
+                                    Text(info.features.take(8).joinToString("\n") { "• $it" })
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                                if (downloading >= 0) {
+                                    LinearProgressIndicator(
+                                        progress = { downloading / 100f },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Downloading… $downloading%")
+                                } else {
+                                    Text("Installs over the current app — progress is kept.")
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = downloading < 0,
+                                onClick = {
+                                    if (!Updater.canInstall(context)) {
+                                        Updater.openInstallPermissionSettings(context)
+                                        updateMsg =
+                                            "Allow installs from ArrowManga, then tap Update again."
+                                    } else {
+                                        downloading = 0
+                                        scope.launch {
+                                            val r = Updater.download(context, info) {
+                                                downloading = it
+                                            }
+                                            downloading = -1
+                                            updateInfo = null
+                                            r.onSuccess { apk ->
+                                                updateMsg = Updater.install(context, apk)
+                                            }.onFailure { e ->
+                                                updateMsg =
+                                                    "Download failed: ${e.message ?: "unknown error"}"
+                                            }
+                                        }
+                                    }
+                                }
+                            ) { Text("Update") }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = downloading < 0,
+                                onClick = { updateInfo = null }
+                            ) { Text("Later") }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- shared UI bits
+
+@Composable
+private fun MazeBackground(p: Palette, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val rng = Random(42)
+        val step = size.minDimension / 9f
+        val stroke = Stroke(width = step * 0.16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val color = p.surfaceLight.copy(alpha = if (p.dark) 0.20f else 0.35f)
+        // Deterministic wandering maze-ish paths.
+        repeat(14) {
+            var x = rng.nextInt(0, 10) * step
+            var y = rng.nextInt(0, 10) * step
+            val path = Path().apply { moveTo(x, y) }
+            repeat(7) {
+                if (rng.nextBoolean()) x = (x + (if (rng.nextBoolean()) step else -step))
+                    .coerceIn(0f, size.width)
+                else y = (y + (if (rng.nextBoolean()) step else -step))
+                    .coerceIn(0f, size.height)
+                path.lineTo(x, y)
+            }
+            drawPath(path, color, style = stroke)
+            drawCircle(color, step * 0.14f, Offset(x, y))
+        }
+    }
+}
+
+@Composable
+private fun IconChip(p: Palette, glyph: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+            .background(p.surfaceLight.copy(alpha = if (p.dark) 0.55f else 0.65f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(glyph, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = Nunito)
+    }
+}
+
+@Composable
+private fun CoinCounter(p: Palette, coins: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(22.dp).clip(CircleShape).background(CoinGold)
+                .border(2.dp, Color(0xFFD4AC0D), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("¢", color = Color(0xFF7D6608), fontSize = 12.sp,
+                fontWeight = FontWeight.Black, fontFamily = Nunito)
+        }
+        Spacer(Modifier.width(6.dp))
+        Text("$coins", color = p.text, fontSize = 18.sp,
+            fontWeight = FontWeight.Black, fontFamily = Nunito)
+    }
+}
+
+@Composable
+private fun StarsRow(p: Palette, stars: Int, size: Int = 14) {
+    Row {
+        repeat(3) { i ->
+            Text(
+                "★",
+                color = if (i < stars) CoinGold else p.heartEmpty,
+                fontSize = size.sp, fontFamily = Nunito
+            )
+        }
+    }
+}
+
+private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) {
+    LevelType.GOD -> "Super Hard"
+    LevelType.BOSS -> "Hard"
+    LevelType.TUTORIAL -> "Tutorial"
+    LevelType.NORMAL -> when {
+        level <= 30 -> "Easy"
+        level <= 70 -> "Medium"
+        level <= 150 -> "Hard"
+        level <= 300 -> "Expert"
+        else -> "Master"
+    }
+}
+
+// ---------------------------------------------------------------- splash
+
+@Composable
+private fun SplashScreen(p: Palette, onDone: () -> Unit) {
+    LaunchedEffect(Unit) { delay(1500); onDone() }
+    Box(Modifier.fillMaxSize()) {
+        MazeBackground(p, Modifier.fillMaxSize())
+        Column(
+            Modifier.fillMaxSize().padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Image(
+                painterResource(R.drawable.logo), contentDescription = "ArrowManga logo",
+                modifier = Modifier.size(170.dp).clip(RoundedCornerShape(36.dp))
+            )
+            Spacer(Modifier.height(24.dp))
+            Text("ArrowManga", color = p.text, fontSize = 40.sp,
+                fontWeight = FontWeight.Black, fontFamily = Nunito)
+            Spacer(Modifier.height(6.dp))
+            Text("Tap the arrows. Clear the board.", color = p.textSecondary,
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = Nunito)
+            Spacer(Modifier.height(32.dp))
+            CircularProgressIndicator(color = p.primary)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- main menu
+
+@Composable
+private fun MenuScreen(
+    p: Palette, store: Store, audio: Audio,
+    onPlay: () -> Unit, onLevels: () -> Unit, onSettings: () -> Unit
+) {
+    var lockedMsg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lockedMsg) {
+        if (lockedMsg != null) { delay(1800); lockedMsg = null }
+    }
+    Box(Modifier.fillMaxSize()) {
+        MazeBackground(p, Modifier.fillMaxWidth().height(400.dp))
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoinCounter(p, store.coins)
+                    if (store.streakDays > 0) {
+                        Spacer(Modifier.width(14.dp))
+                        Text("🔥 ${store.streakDays}", color = p.text, fontSize = 16.sp,
+                            fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    }
+                }
+                Row {
+                    IconChip(p, "▦") { audio.click(); onLevels() }
+                    Spacer(Modifier.width(10.dp))
+                    IconChip(p, "⚙") { audio.click(); onSettings() }
                 }
             }
 
-            updateInfo?.let { info ->
-                AlertDialog(
-                    onDismissRequest = { if (downloading < 0) updateInfo = null },
-                    title = { Text("Update available: v${info.versionName}") },
-                    text = {
-                        Column {
-                            info.features.take(10).forEachIndexed { i, f -> Text("${i + 1}. $f") }
-                            if (downloading >= 0) {
-                                Spacer(Modifier.height(12.dp))
-                                LinearProgressIndicator(progress = { downloading / 100f })
-                                Text("Downloading… $downloading%")
-                            }
-                            updateMsg?.let { Spacer(Modifier.height(8.dp)); Text(it, color = HeartRed) }
+            Spacer(Modifier.height(26.dp))
+            Image(
+                painterResource(R.drawable.logo), contentDescription = null,
+                modifier = Modifier.size(104.dp).align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(24.dp))
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "ArrowManga", color = p.text, fontSize = 38.sp,
+                fontWeight = FontWeight.Black, fontFamily = Nunito,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Text(
+                "500 levels of arrow escape", color = p.textSecondary, fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            Spacer(Modifier.height(28.dp))
+            // Level timeline / slider
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = (store.currentLevel - 3).coerceAtLeast(0)
+            )
+            LaunchedEffect(store.currentLevel) {
+                listState.animateScrollToItem((store.currentLevel - 3).coerceAtLeast(0))
+            }
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items((1..500).toList()) { lvl ->
+                    val unlocked = lvl <= store.highestUnlocked
+                    val selected = lvl == store.currentLevel
+                    val type = levelTypeFor(lvl)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(54.dp)
+                    ) {
+                        Box(
+                            Modifier.size(50.dp).clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        selected -> p.primary
+                                        type == LevelType.GOD -> Color(0xFF8E24AA).copy(alpha = 0.85f)
+                                        type == LevelType.BOSS -> Color(0xFFFF6D00).copy(alpha = 0.85f)
+                                        else -> p.surface
+                                    }
+                                )
+                                .border(
+                                    if (selected) 3.dp else 1.dp,
+                                    if (selected) p.primaryDark else p.surfaceLight,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .alpha(if (unlocked) 1f else 0.45f)
+                                .clickable {
+                                    audio.click()
+                                    if (unlocked) store.selectLevel(lvl)
+                                    else lockedMsg = "Level $lvl is locked — finish level ${lvl - 1} first."
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (unlocked) "$lvl" else "🔒",
+                                color = if (selected || type.isSpecial) Color.White else p.text,
+                                fontSize = if (unlocked) 16.sp else 13.sp,
+                                fontWeight = FontWeight.Black, fontFamily = Nunito
+                            )
                         }
-                    },
-                    confirmButton = {
-                        Button(enabled = downloading < 0, onClick = {
-                            if (!Updater.canInstall(context)) {
-                                Updater.openInstallPermissionSettings(context)
-                                updateMsg = "Allow installs from ArrowManga, then tap Update again."
-                            } else scope.launch {
-                                downloading = 0
-                                val r = Updater.download(context, info) { downloading = it }
-                                downloading = -1
-                                r.onSuccess { apk -> updateMsg = Updater.install(context, apk) }
-                                    .onFailure { updateMsg = it.message }
-                            }
-                        }) { Text("Update") }
-                    },
-                    dismissButton = {
-                        TextButton(enabled = downloading < 0, onClick = { updateInfo = null }) { Text("Later") }
+                        Spacer(Modifier.height(3.dp))
+                        when {
+                            type == LevelType.GOD -> Text("GOD", color = Color(0xFF8E24AA),
+                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                            type == LevelType.BOSS -> Text("BOSS", color = Color(0xFFFF6D00),
+                                fontSize = 10.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                            (store.stars[lvl] ?: 0) > 0 ->
+                                StarsRow(p, store.stars[lvl] ?: 0, size = 10)
+                            else -> Text(" ", fontSize = 10.sp)
+                        }
                     }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
+                lockedMsg?.let {
+                    Text(it, color = BlockedRed, fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+            // Big Play button
+            val type = levelTypeFor(store.currentLevel)
+            Box(
+                Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            when (type) {
+                                LevelType.GOD -> listOf(Color(0xFF8E24AA), Color(0xFF5E35B1))
+                                LevelType.BOSS -> listOf(Color(0xFFFF6D00), Color(0xFFE65100))
+                                else -> listOf(p.primary, Color(0xFF7A8972))
+                            }
+                        )
+                    )
+                    .clickable { audio.click(); onPlay() },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("▶  Play Now", color = Color.White, fontSize = 26.sp,
+                        fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    Text(
+                        "Level ${store.currentLevel}" +
+                            (if (type.isSpecial) " • ${type.label}" else "") +
+                            " • ${difficultyLabelFor(store.currentLevel)}",
+                        color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold, fontFamily = Nunito
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "Progress: ${store.stars.size}/500 levels cleared" +
+                    if (store.streakDays > 1) "  •  ${store.streakDays}-day streak" else "",
+                color = p.textSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- level select
+
+@Composable
+private fun LevelSelectScreen(
+    p: Palette, store: Store, audio: Audio,
+    onBack: () -> Unit, onPick: (Int) -> Unit
+) {
+    BackHandler { onBack() }
+    var lockedMsg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lockedMsg) { if (lockedMsg != null) { delay(1800); lockedMsg = null } }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconChip(p, "←") { audio.click(); onBack() }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("Select Level", color = p.text, fontSize = 24.sp,
+                    fontWeight = FontWeight.Black, fontFamily = Nunito)
+                Text("${store.stars.size}/500 cleared • ${store.coins} coins",
+                    color = p.textSecondary, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold, fontFamily = Nunito)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
+            lockedMsg?.let {
+                Text(it, color = BlockedRed, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
+            }
+        }
+        val gridState = rememberLazyGridState(
+            initialFirstVisibleItemIndex = ((store.currentLevel - 1) / 5 * 5 - 10).coerceAtLeast(0)
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(5),
+            state = gridState,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items((1..500).toList()) { lvl ->
+                val unlocked = lvl <= store.highestUnlocked
+                val type = levelTypeFor(lvl)
+                val stars = store.stars[lvl] ?: 0
+                Column(
+                    Modifier.aspectRatio(0.82f).clip(RoundedCornerShape(16.dp))
+                        .background(
+                            when {
+                                lvl == store.currentLevel -> p.primary
+                                type == LevelType.GOD -> Color(0xFF8E24AA).copy(alpha = 0.85f)
+                                type == LevelType.BOSS -> Color(0xFFFF6D00).copy(alpha = 0.85f)
+                                else -> p.surface
+                            }
+                        )
+                        .border(1.dp, p.surfaceLight.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        .alpha(if (unlocked) 1f else 0.45f)
+                        .clickable {
+                            audio.click()
+                            if (unlocked) onPick(lvl)
+                            else lockedMsg = "Level $lvl is locked — finish level ${lvl - 1} first."
+                        }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        if (unlocked) "$lvl" else "🔒",
+                        color = if (lvl == store.currentLevel || type.isSpecial) Color.White else p.text,
+                        fontSize = if (unlocked) 18.sp else 15.sp,
+                        fontWeight = FontWeight.Black, fontFamily = Nunito
+                    )
+                    when {
+                        type.isSpecial -> Text(
+                            type.label.uppercase(), color = Color.White,
+                            fontSize = 9.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                        )
+                        stars > 0 -> StarsRow(p, stars, size = 11)
+                        else -> Text(" ", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+@Composable
+private fun SettingsScreen(
+    p: Palette, store: Store, audio: Audio, dark: Boolean,
+    checkingUpdate: Boolean, onCheckUpdate: () -> Unit, onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconChip(p, "←") { audio.click(); onBack() }
+            Spacer(Modifier.width(14.dp))
+            Text("Settings", color = p.text, fontSize = 24.sp,
+                fontWeight = FontWeight.Black, fontFamily = Nunito)
+        }
+        Spacer(Modifier.height(22.dp))
+
+        @Composable
+        fun ToggleRow(label: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(p.surface).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(label, color = p.text, fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold, fontFamily = Nunito)
+                    Text(sub, color = p.textSecondary, fontSize = 13.sp, fontFamily = Nunito)
+                }
+                Switch(checked = value, onCheckedChange = { audio.click(); onChange(it) })
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        ToggleRow("Dark mode", "Sage dark theme", dark) { store.setDark(it) }
+        ToggleRow("Sound effects", "Clicks and arrow swooshes", store.soundOn) { store.setSound(it) }
+        ToggleRow("Music", "Calm underwater background loop", store.musicOn) { store.setMusic(it) }
+        ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
+
+        Spacer(Modifier.height(12.dp))
+        Text("Your progress", color = p.text, fontSize = 17.sp,
+            fontWeight = FontWeight.Black, fontFamily = Nunito)
+        Spacer(Modifier.height(8.dp))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(p.surface).padding(16.dp)
+        ) {
+            Text("Levels cleared: ${store.stars.size} / 500", color = p.text, fontFamily = Nunito)
+            Text("Coins: ${store.coins}   •   Total score: ${store.totalScore}",
+                color = p.text, fontFamily = Nunito)
+            Text("Current level: ${store.currentLevel}   •   Streak: ${store.streakDays} day(s)",
+                color = p.text, fontFamily = Nunito)
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text("Updates", color = p.text, fontSize = 17.sp,
+            fontWeight = FontWeight.Black, fontFamily = Nunito)
+        Spacer(Modifier.height(8.dp))
+        if (BuildConfig.ENABLE_UPDATE_CHECK) {
+            Button(
+                onClick = { audio.click(); onCheckUpdate() },
+                enabled = !checkingUpdate,
+                colors = ButtonDefaults.buttonColors(containerColor = p.primary),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    if (checkingUpdate) "Checking…" else "Check for updates",
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = Nunito
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun HomeScreen(levels: List<Level>, progress: Progress, onPlay: () -> Unit, onLevels: () -> Unit, onSettings: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("➶", fontSize = 72.sp, color = Navy)
-        Text("ArrowManga", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Navy)
-        Text("Clear the board, panel by panel.", color = Muted, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text("♥ ♥ ♥", color = HeartRed, fontSize = 22.sp)
-        Spacer(Modifier.height(28.dp))
-        Button(onClick = onPlay, modifier = Modifier.fillMaxWidth().height(58.dp),
-            shape = RoundedCornerShape(16.dp)) {
-            Text(if (progress.unlocked > 1) "Continue — Level ${min(progress.unlocked, maxOf(1, levels.size))}" else "Play", fontSize = 19.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onLevels, modifier = Modifier.fillMaxWidth().height(54.dp),
-            shape = RoundedCornerShape(16.dp)) { Text("Levels (${levels.size})", fontSize = 17.sp) }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth().height(54.dp),
-            shape = RoundedCornerShape(16.dp)) { Text("Settings", fontSize = 17.sp) }
-        Spacer(Modifier.height(22.dp))
-        Text("Tap an arrow whose path to the edge is clear.\nBlocked tap costs 1 heart.",
-            color = Muted, textAlign = TextAlign.Center, fontSize = 14.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("v${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-fun LevelSelect(levels: List<Level>, progress: Progress, onBack: () -> Unit, onPick: (Int) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Back", fontSize = 18.sp) }
-            Text("Levels", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Navy)
-        }
-        Spacer(Modifier.height(8.dp))
-        LazyVerticalGrid(columns = GridCells.Fixed(5),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(levels.indices.toList()) { i ->
-                val level = levels[i]
-                val locked = level.level > progress.unlocked
-                val stars = progress.stars(level.level)
-                Card(
-                    modifier = Modifier.aspectRatio(0.82f)
-                        .clickable(enabled = !locked) { onPick(i) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (locked) Color(0xFFE3E9F4) else Color.White)
-                ) {
-                    Column(Modifier.fillMaxSize().padding(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Text(if (locked) "🔒" else "${level.level}",
-                            fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                            color = if (locked) Muted else Navy)
-                        Text(level.name, fontSize = 9.sp, color = Muted, maxLines = 1)
-                        Text("★".repeat(stars) + "☆".repeat(3 - stars),
-                            fontSize = 10.sp, color = Color(0xFFF5A623))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsScreen(progress: Progress, onBack: () -> Unit, onCheckUpdate: () -> Unit, updateMsg: String?) {
-    var sound by remember { mutableStateOf(progress.sound) }
-    var vibration by remember { mutableStateOf(progress.vibration) }
-    Column(Modifier.fillMaxSize().padding(22.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Back", fontSize = 18.sp) }
-            Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Navy)
-        }
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Sound", Modifier.weight(1f), fontSize = 18.sp)
-            Switch(sound, { sound = it; progress.sound = it })
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Vibration", Modifier.weight(1f), fontSize = 18.sp)
-            Switch(vibration, { vibration = it; progress.vibration = it })
-        }
-        Spacer(Modifier.height(24.dp))
-        if (BuildConfig.ENABLE_UPDATE_CHECK) {
-            Button(onClick = onCheckUpdate, Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp)) { Text("Check for updates") }
-        }
-        updateMsg?.let { Spacer(Modifier.height(10.dp)); Text(it, color = Muted) }
-        Spacer(Modifier.height(16.dp))
-        Text("ArrowManga v${BuildConfig.VERSION_NAME}\nProgress is saved on this device. Works offline.",
-            color = Muted, fontSize = 14.sp)
-    }
-}
-
-@Composable
-fun GameScreen(level: Level, progress: Progress, hasNext: Boolean,
-               onBack: () -> Unit, onNext: () -> Unit, onHome: () -> Unit) {
-    val context = LocalContext.current
-    var remaining by remember(level.level) { mutableStateOf(level.arrows.indices.toSet()) }
-    var hearts by remember(level.level) { mutableStateOf(3) }
-    var hint by remember(level.level) { mutableStateOf<Int?>(null) }
-    var paused by remember(level.level) { mutableStateOf(false) }
-    var sliding by remember(level.level) { mutableStateOf<Int?>(null) }
-    var blocked by remember(level.level) { mutableStateOf<Int?>(null) }
-    var scale by remember(level.level) { mutableStateOf(1f) }
-    var pan by remember(level.level) { mutableStateOf(Offset.Zero) }
-    val slideAnim = remember(level.level) { Animatable(0f) }
-    val shakeAnim = remember(level.level) { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val won = remaining.isEmpty()
-    val lost = hearts <= 0 && !won
-
-    fun beep(ok: Boolean) {
-        if (progress.sound) try {
-            ToneGenerator(AudioManager.STREAM_MUSIC, 60)
-                .startTone(if (ok) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_NACK, 120)
-        } catch (_: Exception) {}
-        if (progress.vibration) try {
-            @Suppress("DEPRECATION")
-            (context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-                .vibrate(VibrationEffect.createOneShot(if (ok) 25 else 90, VibrationEffect.DEFAULT_AMPLITUDE))
-        } catch (_: Exception) {}
-    }
-
-    fun restart() {
-        remaining = level.arrows.indices.toSet(); hearts = 3; hint = null
-        sliding = null; blocked = null; paused = false; scale = 1f; pan = Offset.Zero
-    }
-
-    fun tapArrow(idx: Int) {
-        if (paused || won || lost || sliding != null) return
-        hint = null
-        if (Solver.canExit(level, remaining, idx)) {
-            sliding = idx; beep(true)
-            scope.launch {
-                slideAnim.snapTo(0f)
-                slideAnim.animateTo(1f, tween(380))
-                remaining = remaining - idx
-                sliding = null
-                if (remaining.isEmpty()) {
-                    progress.setStars(level.level, max(1, hearts))
-                    if (level.level >= progress.unlocked) progress.unlocked = level.level + 1
-                }
-            }
         } else {
-            blocked = idx; hearts -= 1; beep(false)
+            Text("Updates are delivered through the Play Store.",
+                color = p.textSecondary, fontFamily = Nunito)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("ArrowManga v${BuildConfig.VERSION_NAME}", color = p.textSecondary,
+            fontSize = 13.sp, fontFamily = Nunito)
+
+        Spacer(Modifier.height(22.dp))
+        Text("Credits", color = p.text, fontSize = 17.sp,
+            fontWeight = FontWeight.Black, fontFamily = Nunito)
+        Spacer(Modifier.height(8.dp))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(p.surface).padding(16.dp)
+        ) {
+            Text(
+                "ArrowManga is a Kotlin/Jetpack Compose port of the open-source " +
+                    "arrow-escape game by gtxPrime, used under the MIT License. " +
+                    "Game logic, levels, artwork and sounds are credited to the " +
+                    "original project.",
+                color = p.text, fontSize = 14.sp, fontFamily = Nunito
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "github.com/gtxPrime/arrow-escape",
+                color = p.primary, fontSize = 14.sp,
+                fontWeight = FontWeight.Bold, fontFamily = Nunito,
+                modifier = Modifier.clickable {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/gtxPrime/arrow-escape"))
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Font: Nunito (SIL Open Font License).",
+                color = p.textSecondary, fontSize = 13.sp, fontFamily = Nunito)
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+// ---------------------------------------------------------------- game screen
+
+private enum class GameStatus { PLAYING, WON, GAME_OVER, DEADLOCKED }
+
+private class GameSession(val level: Level) {
+    var remaining by mutableStateOf(level.arrows.indices.toSet())
+    var dots by mutableStateOf(level.orphanDots.associateBy { it.cell })
+    var lives by mutableIntStateOf(3)
+    var livesLost by mutableIntStateOf(0)
+    var moves by mutableIntStateOf(0)
+    var sliding by mutableStateOf<Map<Int, ExitInfo>>(emptyMap())
+    val slideProgress = mutableStateMapOf<Int, Float>()
+    var blocked by mutableStateOf<Set<Int>>(emptySet())
+    var hintIndex by mutableStateOf<Int?>(null)
+    var status by mutableStateOf(GameStatus.PLAYING)
+    var gameOverReason by mutableStateOf("")
+    var paused by mutableStateOf(false)
+    var timeLeft by mutableIntStateOf(timerSecondsFor(level.number, level.arrows.size))
+    val totalTime: Int = timeLeft
+    var winStars by mutableIntStateOf(0)
+    var winScore by mutableIntStateOf(0)
+    var recorded = false
+}
+
+@Composable
+private fun GameScreen(
+    p: Palette, store: Store, audio: Audio, level: Level,
+    onHome: () -> Unit, onNext: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    var restartKey by remember(level.number) { mutableIntStateOf(0) }
+    val session = remember(level.number, restartKey) { GameSession(level) }
+    val scope = rememberCoroutineScope()
+    val shake = remember(level.number, restartKey) { Animatable(1f) }
+
+    BackHandler {
+        if (session.status == GameStatus.PLAYING && !session.paused) session.paused = true
+        else onHome()
+    }
+
+    fun vibrate() {
+        if (!store.vibrationOn) return
+        runCatching {
+            val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            v?.vibrate(VibrationEffect.createOneShot(90, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    fun finishExit(index: Int) {
+        session.remaining = session.remaining - index
+        session.sliding = session.sliding - index
+        session.slideProgress.remove(index)
+        when {
+            session.remaining.isEmpty() -> {
+                if (!session.recorded) {
+                    session.recorded = true
+                    val (stars, score) = store.recordComplete(
+                        level.number, session.livesLost, session.lives
+                    )
+                    session.winStars = stars
+                    session.winScore = score
+                }
+                session.status = GameStatus.WON
+                audio.swoosh()
+            }
+            session.sliding.isEmpty() &&
+                GameLogic.isDeadlocked(level, session.remaining, session.dots) -> {
+                session.status = GameStatus.DEADLOCKED
+                vibrate()
+            }
+        }
+    }
+
+    fun onTapArrow(index: Int) {
+        if (session.status != GameStatus.PLAYING || session.paused) return
+        if (index !in session.remaining || index in session.sliding) return
+        session.hintIndex = null
+        session.moves++
+        val outcome = GameLogic.tapOutcome(
+            level, session.remaining, session.dots, index,
+            sliding = session.sliding.keys
+        )
+        if (outcome == null) {
+            // Blocked: shake red, lose one life (a blocked pair loses just one).
+            val partner = GameLogic.partnerOf(level, session.remaining, index)
+            session.blocked = setOfNotNull(index, partner)
+            session.lives--
+            session.livesLost++
+            audio.click()
+            vibrate()
             scope.launch {
-                shakeAnim.snapTo(0f)
-                shakeAnim.animateTo(1f, tween(320))
-                blocked = null
+                shake.snapTo(0f)
+                shake.animateTo(1f, tween(420))
+                session.blocked = emptySet()
+            }
+            if (session.lives <= 0) {
+                session.gameOverReason = "Out of lives!"
+                scope.launch {
+                    delay(480)
+                    if (session.status == GameStatus.PLAYING) {
+                        session.status = GameStatus.GAME_OVER
+                    }
+                }
+            }
+            return
+        }
+        // Clear: consume deflector dots and slide out (pair together).
+        audio.swoosh()
+        val consumed = outcome.flatMap { it.second.consumed }.toSet()
+        if (consumed.isNotEmpty()) session.dots = session.dots - consumed
+        session.sliding = session.sliding + outcome.toMap()
+        for ((idx, info) in outcome) {
+            session.slideProgress[idx] = 0f
+            val travelCells = level.arrows[idx].path.size + info.route.size - 1
+            val duration = (travelCells * 55).coerceIn(280, 1200)
+            scope.launch {
+                val anim = Animatable(0f)
+                anim.animateTo(1f, tween(duration, easing = LinearEasing)) {
+                    session.slideProgress[idx] = value
+                }
+                finishExit(idx)
             }
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹", fontSize = 28.sp, color = Navy) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Level ${level.level}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Navy)
-                Text(level.name, fontSize = 13.sp, color = Muted)
+    fun useHint() {
+        if (session.status != GameStatus.PLAYING || session.paused) return
+        audio.click()
+        session.hintIndex = GameLogic.hint(
+            level, session.remaining, session.dots, sliding = session.sliding.keys
+        )
+    }
+    LaunchedEffect(session.hintIndex) {
+        if (session.hintIndex != null) { delay(2600); session.hintIndex = null }
+    }
+
+    // Countdown for timed Boss/God levels.
+    LaunchedEffect(session, session.status, session.paused) {
+        while (session.status == GameStatus.PLAYING && !session.paused &&
+            session.totalTime > 0 && session.timeLeft > 0
+        ) {
+            delay(1000)
+            if (session.status != GameStatus.PLAYING || session.paused) break
+            session.timeLeft--
+            if (session.timeLeft <= 0) {
+                session.gameOverReason = "Time's up!"
+                session.status = GameStatus.GAME_OVER
+                vibrate()
             }
-            TextButton(onClick = { paused = true }) { Text("❚❚", fontSize = 18.sp, color = Navy) }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Card(shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF0FA))) {
-                Text("➶ ${remaining.size}", Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    fontWeight = FontWeight.Bold, color = Navy)
+    }
+
+    val type = level.type
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        // HUD
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconChip(p, "←") { audio.click(); onHome() }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Level ${level.number}" + if (type.isSpecial) "  •  ${type.label}" else "",
+                    color = p.text, fontSize = 21.sp,
+                    fontWeight = FontWeight.Black, fontFamily = Nunito
+                )
+                Text(
+                    "${level.name} • ${level.difficultyLabel} • " +
+                        "${session.remaining.size} arrows left",
+                    color = p.textSecondary, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold, fontFamily = Nunito
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Text("♥".repeat(max(0, hearts)) + "♡".repeat(3 - max(0, hearts)),
-                color = HeartRed, fontSize = 26.sp)
-            Spacer(Modifier.weight(1f))
-            Card(shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF0FA))) {
-                Text(level.difficulty, Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    fontWeight = FontWeight.Bold, color = Navy)
+            CoinCounter(p, store.coins)
+            Spacer(Modifier.width(10.dp))
+            IconChip(p, "❚❚") {
+                audio.click()
+                if (session.status == GameStatus.PLAYING) session.paused = true
             }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row {
+                repeat(3) { i ->
+                    Text(
+                        if (i < session.lives) "♥" else "♡",
+                        color = if (i < session.lives) BlockedRed else p.heartEmpty,
+                        fontSize = 24.sp, fontFamily = Nunito
+                    )
+                }
+            }
+            if (session.totalTime > 0) {
+                val t = session.timeLeft.coerceAtLeast(0)
+                Text(
+                    "⏱ %d:%02d".format(t / 60, t % 60),
+                    color = if (t <= 10) BlockedRed else p.text,
+                    fontSize = 18.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                )
+            } else if (type.isSpecial) {
+                Text(
+                    type.label.uppercase(),
+                    color = if (type == LevelType.GOD) Color(0xFF8E24AA) else Color(0xFFFF6D00),
+                    fontSize = 15.sp, fontWeight = FontWeight.Black, fontFamily = Nunito
+                )
+            }
+            Text(
+                "Moves ${session.moves}", color = p.textSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold, fontFamily = Nunito
+            )
+        }
+        if (level.number <= 3) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Tap an arrow whose path to the edge is clear. Blocked taps cost a life!",
+                color = p.textSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = Nunito,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (session.status == GameStatus.DEADLOCKED) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "No moves left — every arrow is blocked. Restart to try again.",
+                color = BlockedRed, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold, fontFamily = Nunito,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().border(3.dp, Navy, RoundedCornerShape(6.dp)).background(Color.White, RoundedCornerShape(6.dp)).padding(6.dp)) {
-            Canvas(Modifier.fillMaxSize()
-                .pointerInput(level.level) {
-                    detectTransformGestures { _, panChange, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 4f)
-                        pan = if (scale <= 1.01f) Offset.Zero else pan + panChange
-                    }
-                }
-                .pointerInput(level.level, remaining, scale, pan) {
-                    detectTapGestures { tap ->
-                        val cell = min(size.width / level.cols.toFloat(),
-                                       size.height / level.rows.toFloat()) * scale
-                        val originX = (size.width - cell * level.cols) / 2f + pan.x
-                        val originY = (size.height - cell * level.rows) / 2f + pan.y
-                        var best: Int? = null; var bestDist = Float.MAX_VALUE
-                        for (idx in remaining) for (c in level.arrows[idx].cells) {
-                            val cx = originX + (c.x + 0.5f) * cell
-                            val cy = originY + (c.y + 0.5f) * cell
-                            val d = hypot(tap.x - cx, tap.y - cy)
-                            if (d < bestDist) { bestDist = d; best = idx }
-                        }
-                        if (best != null && bestDist < cell * 0.85f) tapArrow(best)
-                    }
-                }
+        // Board
+        Box(
+            Modifier.weight(1f).fillMaxWidth().padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Board(
+                p = p, level = level, session = session,
+                shakePhase = shake.value,
+                restartKey = restartKey,
+                onTapArrow = ::onTapArrow
+            )
+        }
+        Text(
+            "Pinch to zoom • drag to pan", color = p.textSecondary, fontSize = 11.sp,
+            fontFamily = Nunito, modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(
+                onClick = ::useHint, modifier = Modifier.weight(1f).height(52.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
-                val cell = min(size.width / level.cols, size.height / level.rows) * scale
-                val originX = (size.width - cell * level.cols) / 2f + pan.x
-                val originY = (size.height - cell * level.rows) / 2f + pan.y
-                // faint dots
-                for (x in 0 until level.cols) for (y in 0 until level.rows) {
-                    drawCircle(Color(0xFFD8E1F0), radius = cell * 0.045f,
-                        center = Offset(originX + (x + 0.5f) * cell, originY + (y + 0.5f) * cell))
-                }
-                fun center(c: Cell, shift: Offset) =
-                    Offset(originX + (c.x + 0.5f) * cell + shift.x,
-                           originY + (c.y + 0.5f) * cell + shift.y)
-                for (idx in remaining) {
-                    val arrow = level.arrows[idx]
-                    var shift = Offset.Zero
-                    if (idx == sliding) {
-                        val dist = slideAnim.value * (max(level.cols, level.rows) + 2) * cell
-                        shift = Offset(arrow.dir.dx * dist, arrow.dir.dy * dist)
-                    } else if (idx == blocked) {
-                        val s = sin(shakeAnim.value * PI.toFloat() * 6f) * cell * 0.14f *
-                            (1f - shakeAnim.value)
-                        shift = Offset(if (arrow.dir.dx != 0) s else 0f,
-                                       if (arrow.dir.dy != 0) s else 0f)
-                    }
-                    val color = when {
-                        idx == blocked -> HeartRed
-                        idx == hint -> Teal
-                        else -> Navy
-                    }
-                    val pts = arrow.cells.map { center(it, shift) }
-                    if (pts.size > 1) {
-                        val path = Path().apply {
-                            moveTo(pts[0].x, pts[0].y)
-                            for (p in pts.drop(1)) lineTo(p.x, p.y)
-                        }
-                        drawPath(path, color, style = Stroke(
-                            width = max(2.2f, cell * 0.13f),
-                            cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    }
-                    // arrow head at head cell, pointing dir
-                    val h = pts.last()
-                    val d = Offset(arrow.dir.dx.toFloat(), arrow.dir.dy.toFloat())
-                    val perp = Offset(-d.y, d.x)
-                    val tip = h + d * cell * 0.42f
-                    val base = h - d * cell * 0.08f
-                    val headPath = Path().apply {
-                        moveTo(tip.x, tip.y)
-                        lineTo(base.x + perp.x * cell * 0.30f, base.y + perp.y * cell * 0.30f)
-                        lineTo(base.x - perp.x * cell * 0.30f, base.y - perp.y * cell * 0.30f)
-                        close()
-                    }
-                    drawPath(headPath, color)
-                }
+                Text("💡 Hint", color = p.text, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
+            }
+            OutlinedButton(
+                onClick = { audio.click(); restartKey++ },
+                modifier = Modifier.weight(1f).height(52.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("↻ Restart", color = p.text, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = Nunito)
             }
         }
-
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically) {
-            CircleBtn("💡") {
-                hint = Solver.movable(level, remaining).firstOrNull()
-                if (hint == null && remaining.isNotEmpty()) beep(false)
-            }
-            CircleBtn("⟲") { restart() }
-            CircleBtn(if (scale > 1.01f) "⛶" else "⊞") {
-                if (scale > 1.01f) { scale = 1f; pan = Offset.Zero } else scale = 1.8f
-            }
-        }
-        Text("💬 Pinch to zoom • drag to pan • tap a clear arrow!",
-            color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
     }
 
-    if (paused && !won && !lost) {
-        AlertDialog(onDismissRequest = { paused = false },
-            title = { Text("Paused") },
-            text = { Text("Level ${level.level} — ${level.name}\n${remaining.size} arrows left, $hearts hearts.") },
-            confirmButton = { Button(onClick = { paused = false }) { Text("Resume") } },
+    // Dialogs
+    if (session.paused && session.status == GameStatus.PLAYING) {
+        AlertDialog(
+            onDismissRequest = { session.paused = false },
+            title = { Text("Paused", fontFamily = Nunito, fontWeight = FontWeight.Black) },
+            text = { Text("Level ${level.number} • ${session.remaining.size} arrows left", fontFamily = Nunito) },
+            confirmButton = {
+                Button(onClick = { audio.click(); session.paused = false }) {
+                    Text("Resume", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                }
+            },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { restart() }) { Text("Restart") }
-                    TextButton(onClick = onHome) { Text("Home") }
+                    TextButton(onClick = { audio.click(); session.paused = false; restartKey++ }) {
+                        Text("Restart", fontFamily = Nunito)
+                    }
+                    TextButton(onClick = { audio.click(); onHome() }) {
+                        Text("Home", fontFamily = Nunito)
+                    }
                 }
-            })
+            }
+        )
     }
-    if (won) {
-        AlertDialog(onDismissRequest = {},
-            title = { Text("Level Complete! 🎉") },
+    if (session.status == GameStatus.WON) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(
+                    if (level.number >= 500) "🏆 You finished all 500 levels!" else "🎉 Level Complete!",
+                    fontFamily = Nunito, fontWeight = FontWeight.Black
+                )
+            },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth()) {
-                    Text("★".repeat(max(1, hearts)) + "☆".repeat(3 - max(1, hearts)),
-                        fontSize = 40.sp, color = Color(0xFFF5A623))
-                    Text("${level.name} cleared with $hearts hearts left.")
+                    StarsRow(p, session.winStars, size = 40)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Score +${session.winScore}   •   Coins +${session.winScore}",
+                        fontFamily = Nunito, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Moves ${session.moves} • Lives left ${session.lives}",
+                        fontFamily = Nunito, color = p.textSecondary)
                 }
             },
             confirmButton = {
-                if (hasNext) Button(onClick = onNext) { Text("Next Level ›") }
-                else Button(onClick = onHome) { Text("Home") }
+                if (level.number < 500) {
+                    Button(onClick = { audio.click(); onNext(level.number + 1) }) {
+                        Text("Next ▶", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(onClick = { audio.click(); onHome() }) {
+                        Text("Home", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                    }
+                }
             },
-            dismissButton = { TextButton(onClick = { restart() }) { Text("Replay") } })
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { audio.click(); restartKey++ }) {
+                        Text("Replay", fontFamily = Nunito)
+                    }
+                    if (level.number < 500) {
+                        TextButton(onClick = { audio.click(); onHome() }) {
+                            Text("Home", fontFamily = Nunito)
+                        }
+                    }
+                }
+            }
+        )
     }
-    if (lost) {
-        AlertDialog(onDismissRequest = {},
-            title = { Text("Out of hearts 💔") },
-            text = { Text("Blocked arrows cost a heart. Use the hint to find a clear arrow.") },
-            confirmButton = { Button(onClick = { restart() }) { Text("Retry") } },
-            dismissButton = { TextButton(onClick = onBack) { Text("Levels") } })
+    if (session.status == GameStatus.GAME_OVER) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("💔 Game Over", fontFamily = Nunito, fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    "${session.gameOverReason}\n${session.remaining.size} arrows were left on level ${level.number}.",
+                    fontFamily = Nunito
+                )
+            },
+            confirmButton = {
+                Button(onClick = { audio.click(); restartKey++ }) {
+                    Text("↻ Retry", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { audio.click(); onHome() }) {
+                    Text("Home", fontFamily = Nunito)
+                }
+            }
+        )
+    }
+    var deadlockDismissed by remember(level.number, restartKey) { mutableStateOf(false) }
+    if (session.status == GameStatus.DEADLOCKED && !deadlockDismissed) {
+        AlertDialog(
+            onDismissRequest = { deadlockDismissed = true },
+            title = { Text("🧩 Deadlock!", fontFamily = Nunito, fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    "Every remaining arrow is blocked. Restart the level and " +
+                        "try a different order.",
+                    fontFamily = Nunito
+                )
+            },
+            confirmButton = {
+                Button(onClick = { audio.click(); restartKey++ }) {
+                    Text("↻ Restart", fontFamily = Nunito, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { audio.click(); deadlockDismissed = true }) {
+                        Text("Look at board", fontFamily = Nunito)
+                    }
+                    TextButton(onClick = { audio.click(); onHome() }) {
+                        Text("Home", fontFamily = Nunito)
+                    }
+                }
+            }
+        )
     }
 }
 
+// ---------------------------------------------------------------- board canvas
+
 @Composable
-fun CircleBtn(label: String, onClick: () -> Unit) {
-    Surface(shape = CircleShape, color = Color.White, shadowElevation = 4.dp,
-        modifier = Modifier.size(62.dp).clickable { onClick() }) {
-        Box(contentAlignment = Alignment.Center) { Text(label, fontSize = 26.sp, color = Navy) }
+private fun Board(
+    p: Palette, level: Level, session: GameSession,
+    shakePhase: Float, restartKey: Int,
+    onTapArrow: (Int) -> Unit
+) {
+    var scale by remember(level.number, restartKey) { mutableFloatStateOf(1f) }
+    var offset by remember(level.number, restartKey) { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        scale = (scale * zoomChange).coerceIn(1f, 4.5f)
+        offset += panChange
     }
+    val pulse = rememberInfiniteTransition(label = "hint")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.25f, targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "hintAlpha"
+    )
+    val hintPartner = session.hintIndex?.let {
+        GameLogic.partnerOf(level, session.remaining, it)
+    }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.surface.copy(alpha = if (p.dark) 0.55f else 0.65f))
+            .border(1.dp, p.surfaceLight.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+    ) {
+        val boardDp = minOf(maxWidth, maxHeight)
+        Box(
+            Modifier.size(boardDp).align(Alignment.Center)
+                .transformable(transformState)
+                .pointerInput(level.number, restartKey) {
+                    detectTapGestures { tap ->
+                        val cellPx = size.width / level.gridSize.toFloat()
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val point = center + (tap - center - offset) / scale
+                        val tapCol = point.x / cellPx
+                        val tapRow = point.y / cellPx
+                        var best: Int? = null
+                        var bestDist = 0.68f
+                        for (idx in session.remaining) {
+                            if (idx in session.sliding) continue
+                            for (cell in level.arrows[idx].path) {
+                                val d = hypot(
+                                    tapCol - (cell.col + 0.5f),
+                                    tapRow - (cell.row + 0.5f)
+                                )
+                                if (d < bestDist) { bestDist = d; best = idx }
+                            }
+                        }
+                        best?.let(onTapArrow)
+                    }
+                }
+        ) {
+            Canvas(
+                Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = scale; scaleY = scale
+                    translationX = offset.x; translationY = offset.y
+                }
+            ) {
+                val cellPx = size.width / level.gridSize
+                fun centerOf(cell: Cell) =
+                    Offset((cell.col + 0.5f) * cellPx, (cell.row + 0.5f) * cellPx)
+
+                // Mask silhouette dots.
+                val maskCells = if (level.mask.isEmpty()) {
+                    (0 until level.gridSize).flatMap { r ->
+                        (0 until level.gridSize).map { c -> Cell(r, c) }
+                    }
+                } else level.mask
+                for (cell in maskCells) {
+                    drawCircle(
+                        p.surfaceLight.copy(alpha = if (p.dark) 0.35f else 0.45f),
+                        radius = cellPx * 0.075f, center = centerOf(cell)
+                    )
+                }
+
+                // Orphan deflector dots with direction ticks.
+                for ((cell, dot) in session.dots) {
+                    val c = centerOf(cell)
+                    val dir = dot.deflectTo
+                    drawCircle(p.surface, cellPx * 0.30f, c)
+                    drawCircle(
+                        if (dir == null) p.textSecondary else p.primary,
+                        cellPx * 0.30f, c, style = Stroke(width = cellPx * 0.07f)
+                    )
+                    if (dir != null) {
+                        val v = Offset(dir.dc.toFloat(), dir.dr.toFloat())
+                        drawLine(
+                            p.primary, c - v * cellPx * 0.16f, c + v * cellPx * 0.22f,
+                            strokeWidth = cellPx * 0.10f, cap = StrokeCap.Round
+                        )
+                        val perp = Offset(-v.y, v.x)
+                        val tip = c + v * cellPx * 0.30f
+                        val base = c + v * cellPx * 0.10f
+                        drawPath(
+                            Path().apply {
+                                moveTo(tip.x, tip.y)
+                                lineTo(base.x + perp.x * cellPx * 0.13f, base.y + perp.y * cellPx * 0.13f)
+                                lineTo(base.x - perp.x * cellPx * 0.13f, base.y - perp.y * cellPx * 0.13f)
+                                close()
+                            },
+                            p.primary
+                        )
+                    } else {
+                        drawCircle(p.textSecondary, cellPx * 0.09f, c)
+                    }
+                }
+
+                // Arrows (sliding ones last, on top).
+                val ordered = session.remaining.sortedBy { if (it in session.sliding) 1 else 0 }
+                for (idx in ordered) {
+                    val arrow = level.arrows[idx]
+                    val info = session.sliding[idx]
+                    val positions: List<Offset>
+                    val headVec: Offset
+                    if (info == null) {
+                        positions = arrow.path.map { centerOf(it) }
+                        headVec = Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
+                    } else {
+                        val progress = session.slideProgress[idx] ?: 0f
+                        val spine = arrow.path.reversed() + info.route
+                        val travel = progress * (spine.size - 1)
+                        fun pointAt(coord: Float): Offset {
+                            val clamped = coord.coerceIn(0f, (spine.size - 1).toFloat())
+                            val i = clamped.toInt().coerceAtMost(spine.size - 2)
+                            val f = clamped - i
+                            val a = centerOf(spine[i])
+                            val b = centerOf(spine[i + 1])
+                            return a + (b - a) * f
+                        }
+                        positions = arrow.path.indices.map { i ->
+                            pointAt((arrow.path.size - 1 - i) + travel)
+                        }
+                        val headCoord = (arrow.path.size - 1) + travel
+                        val ahead = pointAt(headCoord + 0.5f)
+                        val head = positions.first()
+                        val delta = ahead - head
+                        val len = hypot(delta.x, delta.y)
+                        headVec = if (len > 0.01f) delta / len
+                        else Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
+                    }
+
+                    val isBlocked = idx in session.blocked
+                    val baseColor = when {
+                        isBlocked -> BlockedRed
+                        arrow.colorGroup != null -> groupColor(p, arrow.colorGroup)
+                        else -> p.arrow
+                    }
+                    val shakeOffset = if (isBlocked) {
+                        val v = Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
+                        v * (sin(shakePhase * Math.PI.toFloat() * 5f) *
+                            (1f - shakePhase) * cellPx * 0.16f)
+                    } else Offset.Zero
+                    val pts = positions.map { it + shakeOffset }
+                    val isHint = idx == session.hintIndex || idx == hintPartner
+
+                    if (isHint) {
+                        drawArrowShape(
+                            pts, headVec, cellPx,
+                            CoinGold.copy(alpha = pulseAlpha), widthScale = 1.9f
+                        )
+                    }
+                    drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
+                }
+            }
+        }
+    }
+}
+
+/** Thick rounded body (tail to head) plus a triangular arrowhead. [pts] is head-first. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
+    pts: List<Offset>, headVec: Offset, cellPx: Float, color: Color, widthScale: Float
+) {
+    if (pts.isEmpty()) return
+    val body = Path().apply {
+        val tail = pts.last()
+        moveTo(tail.x, tail.y)
+        for (i in pts.size - 2 downTo 0) lineTo(pts[i].x, pts[i].y)
+    }
+    drawPath(
+        body, color,
+        style = Stroke(
+            width = cellPx * 0.34f * widthScale,
+            cap = StrokeCap.Round, join = StrokeJoin.Round
+        )
+    )
+    val head = pts.first()
+    val perp = Offset(-headVec.y, headVec.x)
+    val tip = head + headVec * cellPx * 0.44f * widthScale.coerceAtMost(1.25f)
+    val base = head - headVec * cellPx * 0.16f
+    val half = cellPx * 0.30f * widthScale.coerceAtMost(1.25f)
+    drawPath(
+        Path().apply {
+            moveTo(tip.x, tip.y)
+            lineTo(base.x + perp.x * half, base.y + perp.y * half)
+            lineTo(base.x - perp.x * half, base.y - perp.y * half)
+            close()
+        },
+        color
+    )
 }
