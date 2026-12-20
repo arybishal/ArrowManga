@@ -180,6 +180,12 @@ private class Store(context: Context) {
     private val prefs = context.getSharedPreferences("arrowmanga_progress", Context.MODE_PRIVATE)
 
     var coins by mutableIntStateOf(prefs.getInt("coins", 0))
+    // 5 free hints for everyone: new players and existing players
+    // upgrading, granted once via the freeHintsGranted migration flag.
+    var freeHints by mutableIntStateOf(
+        if (prefs.getBoolean("freeHintsGranted", false)) prefs.getInt("freeHints", 0)
+        else Economy.FREE_HINTS_AT_START
+    )
     var totalScore by mutableIntStateOf(prefs.getInt("totalScore", 0))
     var currentLevel by mutableIntStateOf(prefs.getInt("currentLevel", 1).coerceIn(1, 500))
     var highestUnlocked by mutableIntStateOf(prefs.getInt("highestUnlockedLevel", 1).coerceIn(1, 500))
@@ -191,7 +197,13 @@ private class Store(context: Context) {
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode by mutableIntStateOf(prefs.getInt("themeMode", 0))
 
-    init { recordDailyPlay() }
+    init {
+        if (!prefs.getBoolean("freeHintsGranted", false)) {
+            prefs.edit().putBoolean("freeHintsGranted", true)
+                .putInt("freeHints", freeHints).apply()
+        }
+        recordDailyPlay()
+    }
 
     private fun parseStars(raw: String): Map<Int, Int> =
         raw.split(",").mapNotNull { part ->
@@ -202,7 +214,8 @@ private class Store(context: Context) {
 
     private fun save() {
         prefs.edit()
-            .putInt("coins", coins).putInt("totalScore", totalScore)
+            .putInt("coins", coins).putInt("freeHints", freeHints)
+            .putInt("totalScore", totalScore)
             .putInt("currentLevel", currentLevel)
             .putInt("highestUnlockedLevel", highestUnlocked)
             .putInt("streakDays", streakDays)
@@ -238,6 +251,19 @@ private class Store(context: Context) {
         return earnedStars to score
     }
 
+    /** Pay for one hint: free hints first, then 100 coins. */
+    fun chargeHint(): Economy.HintCharge {
+        val charge = Economy.hintCharge(freeHints, coins)
+        when (charge) {
+            Economy.HintCharge.FREE -> { freeHints--; save() }
+            Economy.HintCharge.PAID -> { coins -= Economy.HINT_COST_COINS; save() }
+            Economy.HintCharge.NOT_ENOUGH_COINS -> { /* no deduction */ }
+        }
+        return charge
+    }
+
+    fun addCoins(amount: Int) { if (amount > 0) { coins += amount; save() } }
+
     fun setSound(v: Boolean) { soundOn = v; save() }
     fun setMusic(v: Boolean) { musicOn = v; save() }
     fun setVibration(v: Boolean) { vibrationOn = v; save() }
@@ -266,8 +292,8 @@ private class Audio(context: Context) {
     init {
         runCatching {
             appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
-            appContext.assets.openFd("audio/swoosh_18.mp3").use { swooshId = pool.load(it, 1) }
-            appContext.assets.openFd("audio/daaang.wav").use { daaangId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/swipe.mp3").use { swooshId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/wrong.mp3").use { daaangId = pool.load(it, 1) }
         }
     }
 
@@ -280,12 +306,12 @@ private class Audio(context: Context) {
         if (!musicOn) return
         runCatching {
             if (music == null) {
-                val afd = appContext.assets.openFd("audio/underwater.mp3")
+                val afd = appContext.assets.openFd("audio/bgm_cruising.mp3")
                 music = MediaPlayer().apply {
                     setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                     afd.close()
                     isLooping = true
-                    setVolume(0.35f, 0.35f)
+                    setVolume(0.30f, 0.30f) // BGM under SFX
                     prepare()
                 }
             }
@@ -610,6 +636,93 @@ private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) 
     }
 }
 
+// ---------------------------------------------------------------- rewarded ad (test stub)
+
+/**
+ * Clearly-labelled TEST rewarded ad (Google test IDs in AdConfig).
+ * Grants +50 coins only after the countdown completes, through the
+ * same reward callback the real AdMob flow will use. Closing early
+ * grants nothing.
+ */
+@Composable
+private fun TestRewardedAdDialog(p: Palette, audio: Audio, onReward: () -> Unit, onDismiss: () -> Unit) {
+    var secondsLeft by remember { mutableIntStateOf(3) }
+    // Pause BGM while the ad plays; resume after (respecting toggle).
+    DisposableEffect(Unit) {
+        audio.pauseMusic()
+        onDispose { if (audio.musicOn) audio.startMusic() }
+    }
+    LaunchedEffect(Unit) {
+        while (secondsLeft > 0) { delay(1000); secondsLeft-- }
+    }
+    AlertDialog(
+        containerColor = p.surface, shape = RoundedCornerShape(12.dp),
+        onDismissRequest = onDismiss,
+        title = { Text("📺 Test Ad", fontFamily = GameFont, fontWeight = FontWeight.Black) },
+        text = {
+            Text(
+                if (secondsLeft > 0)
+                    "Test rewarded ad playing… reward in $secondsLeft s.\n" +
+                        "(Placeholder test ad — real AdMob IDs not set yet.)"
+                else "Reward earned: +${Economy.REWARDED_AD_COINS} coins!",
+                fontFamily = GameFont
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (secondsLeft <= 0) onReward() },
+                enabled = secondsLeft <= 0,
+                colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    if (secondsLeft > 0) "Wait $secondsLeft…" else "Claim +${Economy.REWARDED_AD_COINS} coins",
+                    fontFamily = GameFont, fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", fontFamily = GameFont) }
+        }
+    )
+}
+
+@Composable
+private fun WatchAdButton(p: Palette, audio: Audio, store: Store, modifier: Modifier = Modifier) {
+    var showAd by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(msg) { if (msg != null) { delay(2200); msg = null } }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        OutlinedButton(
+            onClick = { audio.click(); showAd = true },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = CoinGold)
+        ) {
+            Text("📺 Watch Ad  +${Economy.REWARDED_AD_COINS} coins", color = Color(0xFF1A1A1A),
+                fontSize = 17.sp, fontWeight = FontWeight.Black, fontFamily = GameFont)
+        }
+        msg?.let {
+            Spacer(Modifier.height(4.dp))
+            Text(it, color = p.textSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold, fontFamily = GameFont)
+        }
+    }
+    if (showAd) {
+        TestRewardedAdDialog(
+            p = p, audio = audio,
+            onReward = {
+                store.addCoins(Economy.REWARDED_AD_COINS)
+                audio.swoosh()
+                showAd = false
+                msg = "+${Economy.REWARDED_AD_COINS} coins added!"
+            },
+            onDismiss = { showAd = false }
+        )
+    }
+}
+
 // ---------------------------------------------------------------- splash
 
 @Composable
@@ -799,6 +912,8 @@ private fun MenuScreen(
                 fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
+            Spacer(Modifier.height(12.dp))
+            WatchAdButton(p, audio, store, Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -929,8 +1044,8 @@ private fun SettingsScreen(
         }
 
         ToggleRow("Dark mode", "Ink navy manga theme", dark) { store.setDark(it) }
-        ToggleRow("Sound effects", "Clicks, swooshes and wrong-move daaang", store.soundOn) { store.setSound(it) }
-        ToggleRow("Music", "Calm underwater background loop", store.musicOn) { store.setMusic(it) }
+        ToggleRow("Sound effects", "Clicks, swipes and wrong-move alert", store.soundOn) { store.setSound(it) }
+        ToggleRow("Music", "Dosi & Aisake - Cruising [NCS Release]", store.musicOn) { store.setMusic(it) }
         ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
 
         Spacer(Modifier.height(12.dp))
@@ -944,6 +1059,8 @@ private fun SettingsScreen(
         ) {
             Text("Levels cleared: ${store.stars.size} / 500", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
             Text("Coins: ${store.coins}   •   Total score: ${store.totalScore}",
+                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
+            Text("Free hints left: ${store.freeHints}   •   Hint cost: ${Economy.HINT_COST_COINS} coins",
                 color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
             Text("Current level: ${store.currentLevel}   •   Streak: ${store.streakDays} day(s)",
                 color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
@@ -1005,7 +1122,7 @@ private fun SettingsScreen(
                 }
             )
             Spacer(Modifier.height(8.dp))
-            Text("Font: Fredoka (SIL Open Font License).",
+            Text("Music: Dosi & Aisake - Cruising [NCS Release]. Wrong sound: freesound_community (Freesound). Font: Fredoka (SIL Open Font License).",
                 color = p.textSecondary, fontSize = 13.sp, fontFamily = GameFont)
         }
         Spacer(Modifier.height(28.dp))
@@ -1145,12 +1262,26 @@ private fun GameScreen(
         }
     }
 
+    var showNotEnoughCoins by remember(level.number, restartKey) { mutableStateOf(false) }
+    var showRewardAd by remember(level.number, restartKey) { mutableStateOf(false) }
+
     fun useHint() {
         if (session.status != GameStatus.PLAYING || session.paused) return
-        audio.click()
-        session.hintIndex = GameLogic.hint(
+        // Re-tap while a hint is already highlighted: no double charge.
+        if (session.hintIndex != null) return
+        val target = GameLogic.hint(
             level, session.remaining, session.dots, sliding = session.sliding.keys
-        )
+        ) ?: return // no movable arrow: never charge
+        when (store.chargeHint()) {
+            Economy.HintCharge.NOT_ENOUGH_COINS -> {
+                audio.daaang()
+                showNotEnoughCoins = true
+            }
+            else -> {
+                audio.click()
+                session.hintIndex = target
+            }
+        }
     }
     LaunchedEffect(session.hintIndex) {
         if (session.hintIndex != null) { delay(2600); session.hintIndex = null }
@@ -1278,7 +1409,10 @@ private fun GameScreen(
                 border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface)
             ) {
-                Text("💡 Hint", color = p.text, fontSize = 18.sp,
+                Text(
+                    if (store.freeHints > 0) "💡 HINT x${store.freeHints} FREE"
+                    else "💡 HINT ${Economy.HINT_COST_COINS} coin",
+                    color = p.text, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
             OutlinedButton(
@@ -1296,6 +1430,45 @@ private fun GameScreen(
     }
 
     // Dialogs
+    if (showNotEnoughCoins) {
+        AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
+            onDismissRequest = { showNotEnoughCoins = false },
+            title = { Text("🪙 Not enough coins", fontFamily = GameFont, fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    "A hint costs ${Economy.HINT_COST_COINS} coins. You have ${store.coins} coins.\n" +
+                        "Clear levels to earn coins, or watch an ad for +${Economy.REWARDED_AD_COINS} coins.",
+                    fontFamily = GameFont
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { audio.click(); showNotEnoughCoins = false; showRewardAd = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("📺 Watch Ad +${Economy.REWARDED_AD_COINS}", fontFamily = GameFont, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { audio.click(); showNotEnoughCoins = false }) {
+                    Text("Close", fontFamily = GameFont)
+                }
+            }
+        )
+    }
+    if (showRewardAd) {
+        TestRewardedAdDialog(
+            p = p, audio = audio,
+            onReward = {
+                store.addCoins(Economy.REWARDED_AD_COINS)
+                audio.swoosh()
+                showRewardAd = false
+            },
+            onDismiss = { showRewardAd = false }
+        )
+    }
     if (session.paused && session.status == GameStatus.PLAYING) {
         AlertDialog(
             containerColor = p.surface, shape = RoundedCornerShape(12.dp),

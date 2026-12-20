@@ -55,3 +55,17 @@ uninstall-free.
 - `github`: GitHub-Releases in-app update check.
 - `play`: Play Store build — fully offline, no self-update, no ads,
   no data collected.
+
+## Coins, hints and ads
+
+- 5 free hints for every player (granted once, incl. upgrades), then
+  1 hint = 100 coins. Clearing levels earns coins (100-250+ per level).
+- Rewarded ad = +50 coins, granted only on the reward callback.
+- **AdMob placeholder:** `AdConfig` in `Ads.kt` currently holds
+  Google's official TEST app/unit IDs and the build ships a labelled
+  test-ad stub (AdMob SDK not in the offline toolchain). Replace both
+  IDs with real AdMob IDs and wire the Play Services Ads SDK before
+  Play/production — test IDs earn nothing. Adding real ads changes
+  Play Data Safety ("Contains ads", ad identifiers) for the play flavor.
+- Music: Dosi & Aisake - Cruising [NCS Release]
+- Wrong sound: freesound_community via Freesound

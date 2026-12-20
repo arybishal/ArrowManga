@@ -45,3 +45,6 @@ Splash -> Menu (coins/streak, timeline panels, PLAY) -> Level select
 sound/music/vibration, progress, update, credits).
 500 levels, tutorial/Boss/God, deflector dots, color pairs, timers,
 hearts/stars/coins/streak, pinch zoom/pan, in-app GitHub update.
+
+## App icon (locked 2026-12-20, user chose Option 5)
+Glossy 3D red arrow character on blue sky with gold stars/coins and white puzzle pieces. Source: `design/icon.png` (512×512). Launcher: adaptive icon (sky-blue background #1EA0F5 + foreground inset for safe zone), legacy + round mipmaps all densities. Same artwork used as in-app logo (splash/menu).
