@@ -45,7 +45,9 @@ android {
         }
         create("play") {
             dimension = "distribution"
-            // Play Store build: no self-update, no install permission, fully offline
+            // Play Store build: no self-update/install permission. Ads ARE
+            // included (AdMob) => Play listing: Contains ads + Data Safety
+            // must declare ad identifiers / data shared with Google.
             buildConfigField("boolean", "ENABLE_UPDATE_CHECK", "false")
         }
     }
@@ -70,5 +72,11 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    // Google Mobile Ads (AdMob) — real app/interstitial IDs in Ads.kt
+    implementation("com.google.android.gms:play-services-ads:23.6.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+// Gradle worker-daemon connections are unreliable in the build VM;
+// compile Java in-process (no Java sources of our own anyway).
+tasks.withType<JavaCompile>().configureEach { options.isFork = false }

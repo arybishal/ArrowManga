@@ -10,6 +10,10 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.ArrowManga">
+        <!-- AdMob app ID (owner's real ID, also in Ads.kt AdConfig) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-7157236073951823~9173729424" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

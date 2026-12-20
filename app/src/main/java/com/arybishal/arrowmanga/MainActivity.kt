@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -48,6 +49,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -106,6 +110,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -196,6 +203,9 @@ private class Store(context: Context) {
     var vibrationOn by mutableStateOf(prefs.getBoolean("vibrationEnabled", true))
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode by mutableIntStateOf(prefs.getInt("themeMode", 0))
+    // Interstitial cadence: wins since last interstitial + when it showed.
+    var winsSinceInterstitial by mutableIntStateOf(prefs.getInt("winsSinceInterstitial", 0))
+    var lastInterstitialMs by mutableStateOf(prefs.getLong("lastInterstitialMs", 0L))
 
     init {
         if (!prefs.getBoolean("freeHintsGranted", false)) {
@@ -222,6 +232,8 @@ private class Store(context: Context) {
             .putString("stars", stars.entries.joinToString(",") { "${it.key}:${it.value}" })
             .putBoolean("soundEnabled", soundOn).putBoolean("musicEnabled", musicOn)
             .putBoolean("vibrationEnabled", vibrationOn).putInt("themeMode", themeMode)
+            .putInt("winsSinceInterstitial", winsSinceInterstitial)
+            .putLong("lastInterstitialMs", lastInterstitialMs)
             .apply()
     }
 
@@ -245,6 +257,7 @@ private class Store(context: Context) {
         if (earnedStars > (stars[level] ?: 0)) stars = stars + (level to earnedStars)
         totalScore += score
         coins += score
+        winsSinceInterstitial++
         highestUnlocked = maxOf(highestUnlocked, minOf(500, level + 1))
         if (level >= currentLevel) currentLevel = minOf(500, level + 1)
         save()
@@ -263,6 +276,13 @@ private class Store(context: Context) {
     }
 
     fun addCoins(amount: Int) { if (amount > 0) { coins += amount; save() } }
+
+    /** Called when an interstitial actually showed: reset cadence. */
+    fun markInterstitialShown() {
+        winsSinceInterstitial = 0
+        lastInterstitialMs = System.currentTimeMillis()
+        save()
+    }
 
     fun setSound(v: Boolean) { soundOn = v; save() }
     fun setMusic(v: Boolean) { musicOn = v; save() }
@@ -285,6 +305,7 @@ private class Audio(context: Context) {
     private var clickId = 0
     private var swooshId = 0
     private var daaangId = 0
+    private var coinId = 0
     private var music: MediaPlayer? = null
     var soundOn = true
     var musicOn = true
@@ -294,6 +315,7 @@ private class Audio(context: Context) {
             appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
             appContext.assets.openFd("audio/swipe.mp3").use { swooshId = pool.load(it, 1) }
             appContext.assets.openFd("audio/wrong.mp3").use { daaangId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/collectcoin.mp3").use { coinId = pool.load(it, 1) }
         }
     }
 
@@ -301,6 +323,8 @@ private class Audio(context: Context) {
     fun swoosh() { if (soundOn && swooshId != 0) pool.play(swooshId, 0.9f, 0.9f, 1, 0, 1f) }
     /** Loud wrong-move "daaang" buzzer (own synthesized tone). */
     fun daaang() { if (soundOn && daaangId != 0) pool.play(daaangId, 1f, 1f, 2, 0, 1f) }
+    /** Coin collect (freesound_community) when a sliding arrow reaches a coin dot. */
+    fun coin() { if (soundOn && coinId != 0) pool.play(coinId, 1f, 1f, 2, 0, 1f) }
 
     fun startMusic() {
         if (!musicOn) return
@@ -332,7 +356,33 @@ private class Audio(context: Context) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        InterstitialAds.init(this)
+        hideSystemBars()
         setContent { ArrowMangaApp() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    /**
+     * Full-screen immersive: hide status + navigation bars throughout
+     * the app. Swipe from an edge temporarily reveals them
+     * (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE), then they auto-hide.
+     */
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 }
 
@@ -418,7 +468,7 @@ private fun ArrowMangaApp() {
     MaterialTheme(colorScheme = colors, typography = typography) {
         Surface(Modifier.fillMaxSize(), color = p.bg) {
             Box(
-                Modifier.fillMaxSize()
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                     .background(Brush.verticalGradient(listOf(p.bg, p.bgEnd)))
             ) {
                 MangaBackground(p, Modifier.fillMaxSize())
@@ -636,65 +686,44 @@ private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) 
     }
 }
 
-// ---------------------------------------------------------------- rewarded ad (test stub)
+// ---------------------------------------------------------------- rewarded ad
 
 /**
- * Clearly-labelled TEST rewarded ad (Google test IDs in AdConfig).
- * Grants +50 coins only after the countdown completes, through the
- * same reward callback the real AdMob flow will use. Closing early
- * grants nothing.
+ * Real AdMob rewarded ad (owner's rewarded unit in AdConfig):
+ * +50 coins granted ONLY on the reward callback. No-fill/offline/
+ * closed-early grants nothing and shows a friendly message.
  */
-@Composable
-private fun TestRewardedAdDialog(p: Palette, audio: Audio, onReward: () -> Unit, onDismiss: () -> Unit) {
-    var secondsLeft by remember { mutableIntStateOf(3) }
-    // Pause BGM while the ad plays; resume after (respecting toggle).
-    DisposableEffect(Unit) {
-        audio.pauseMusic()
-        onDispose { if (audio.musicOn) audio.startMusic() }
-    }
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0) { delay(1000); secondsLeft-- }
-    }
-    AlertDialog(
-        containerColor = p.surface, shape = RoundedCornerShape(12.dp),
-        onDismissRequest = onDismiss,
-        title = { Text("📺 Test Ad", fontFamily = GameFont, fontWeight = FontWeight.Black) },
-        text = {
-            Text(
-                if (secondsLeft > 0)
-                    "Test rewarded ad playing… reward in $secondsLeft s.\n" +
-                        "(Placeholder test ad — real AdMob IDs not set yet.)"
-                else "Reward earned: +${Economy.REWARDED_AD_COINS} coins!",
-                fontFamily = GameFont
-            )
+private fun showRewardedAd(
+    context: Context, audio: Audio, store: Store,
+    onMessage: (String) -> Unit
+) {
+    val activity = context as? android.app.Activity
+    if (activity == null) { onMessage("Ad unavailable right now."); return }
+    RewardedAds.show(
+        activity = activity,
+        onAdShowing = { audio.pauseMusic() },
+        onAdClosed = { if (audio.musicOn) audio.startMusic() },
+        onReward = {
+            store.addCoins(Economy.REWARDED_AD_COINS)
+            audio.swoosh()
+            onMessage("+${Economy.REWARDED_AD_COINS} coins added!")
         },
-        confirmButton = {
-            Button(
-                onClick = { if (secondsLeft <= 0) onReward() },
-                enabled = secondsLeft <= 0,
-                colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text(
-                    if (secondsLeft > 0) "Wait $secondsLeft…" else "Claim +${Economy.REWARDED_AD_COINS} coins",
-                    fontFamily = GameFont, fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close", fontFamily = GameFont) }
-        }
+        onUnavailable = { msg -> onMessage(msg) }
     )
 }
 
 @Composable
 private fun WatchAdButton(p: Palette, audio: Audio, store: Store, modifier: Modifier = Modifier) {
-    var showAd by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     var msg by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(msg) { if (msg != null) { delay(2200); msg = null } }
+    LaunchedEffect(msg) { if (msg != null) { delay(3500); msg = null } }
+    LaunchedEffect(Unit) { RewardedAds.preload(context) }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         OutlinedButton(
-            onClick = { audio.click(); showAd = true },
+            onClick = {
+                audio.click()
+                showRewardedAd(context, audio, store) { msg = it }
+            },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = RoundedCornerShape(10.dp),
             border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
@@ -706,20 +735,9 @@ private fun WatchAdButton(p: Palette, audio: Audio, store: Store, modifier: Modi
         msg?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, color = p.textSecondary, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, fontFamily = GameFont)
+                fontWeight = FontWeight.Bold, fontFamily = GameFont,
+                textAlign = TextAlign.Center)
         }
-    }
-    if (showAd) {
-        TestRewardedAdDialog(
-            p = p, audio = audio,
-            onReward = {
-                store.addCoins(Economy.REWARDED_AD_COINS)
-                audio.swoosh()
-                showAd = false
-                msg = "+${Economy.REWARDED_AD_COINS} coins added!"
-            },
-            onDismiss = { showAd = false }
-        )
     }
 }
 
@@ -1122,7 +1140,7 @@ private fun SettingsScreen(
                 }
             )
             Spacer(Modifier.height(8.dp))
-            Text("Music: Dosi & Aisake - Cruising [NCS Release]. Wrong sound: freesound_community (Freesound). Font: Fredoka (SIL Open Font License).",
+            Text("Music: Dosi & Aisake - Cruising [NCS Release]. Wrong + coin-collect sounds: freesound_community (Freesound). Font: Fredoka (SIL Open Font License).",
                 color = p.textSecondary, fontSize = 13.sp, fontFamily = GameFont)
         }
         Spacer(Modifier.height(28.dp))
@@ -1151,6 +1169,12 @@ private class GameSession(val level: Level) {
     var winStars by mutableIntStateOf(0)
     var winScore by mutableIntStateOf(0)
     var recorded = false
+    // Coin-dot collect FX: consumed deflector coins stay visible while
+    // the arrow slides to them, pulse/sparkle on contact, then fade.
+    // Logic (session.dots) is consumed immediately as before, so
+    // deflection/solver behavior is unchanged.
+    var coinFx by mutableStateOf<Map<Cell, OrphanDot>>(emptyMap())
+    val coinPulse = mutableStateMapOf<Cell, Float>()
 }
 
 @Composable
@@ -1159,6 +1183,12 @@ private fun GameScreen(
     onHome: () -> Unit, onNext: (Int) -> Unit
 ) {
     val context = LocalContext.current
+    // Keep screen awake during gameplay.
+    DisposableEffect(Unit) {
+        val window = (context as? android.app.Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     var restartKey by remember(level.number) { mutableIntStateOf(0) }
     val session = remember(level.number, restartKey) { GameSession(level) }
     val scope = rememberCoroutineScope()
@@ -1235,10 +1265,16 @@ private fun GameScreen(
             }
             return
         }
-        // Clear: consume deflector dots and slide out (pair together).
+        // Clear: consume deflector coin-dots and slide out (pair together).
+        // Logic consumes immediately (unchanged mechanics); visuals keep
+        // the coin until the arrow head reaches it, then collect FX.
         audio.swoosh()
         val consumed = outcome.flatMap { it.second.consumed }.toSet()
-        if (consumed.isNotEmpty()) session.dots = session.dots - consumed
+        if (consumed.isNotEmpty()) {
+            session.coinFx = session.coinFx +
+                consumed.mapNotNull { c -> session.dots[c]?.let { c to it } }
+            session.dots = session.dots - consumed
+        }
         session.sliding = session.sliding + outcome.toMap()
         for ((idx, info) in outcome) {
             session.slideProgress[idx] = 0f
@@ -1249,6 +1285,25 @@ private fun GameScreen(
             // out with animation, never disappear instantly.
             val travelCells = exitTravelCells(level.arrows[idx].path.size, info.route.size)
             val duration = (travelCells * 75).coerceIn(520, 1500)
+            // Coin collect: when the head reaches each consumed coin
+            // cell on its route, play collect sound + pulse once.
+            for (cell in info.consumed) {
+                val routeIdx = info.route.indexOf(cell)
+                if (routeIdx < 0) continue
+                val headCells = routeIdx + 1f
+                val contactMs = (duration * (headCells / travelCells)).toLong()
+                scope.launch {
+                    delay(contactMs)
+                    if (cell !in session.coinFx) return@launch
+                    audio.coin()
+                    val pulseAnim = Animatable(0f)
+                    pulseAnim.animateTo(1f, tween(450)) {
+                        session.coinPulse[cell] = value
+                    }
+                    session.coinFx = session.coinFx - cell
+                    session.coinPulse.remove(cell)
+                }
+            }
             scope.launch {
                 val anim = Animatable(0f)
                 anim.animateTo(
@@ -1458,15 +1513,26 @@ private fun GameScreen(
             }
         )
     }
-    if (showRewardAd) {
-        TestRewardedAdDialog(
-            p = p, audio = audio,
-            onReward = {
-                store.addCoins(Economy.REWARDED_AD_COINS)
-                audio.swoosh()
-                showRewardAd = false
-            },
-            onDismiss = { showRewardAd = false }
+    var rewardAdMsg by remember(level.number, restartKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(showRewardAd) {
+        if (showRewardAd) {
+            showRewardAd = false
+            showRewardedAd(context, audio, store) { rewardAdMsg = it }
+        }
+    }
+    rewardAdMsg?.let { msg ->
+        AlertDialog(
+            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
+            onDismissRequest = { rewardAdMsg = null },
+            title = { Text("📺 Watch Ad", fontFamily = GameFont, fontWeight = FontWeight.Black) },
+            text = { Text(msg, fontFamily = GameFont) },
+            confirmButton = {
+                Button(onClick = { audio.click(); rewardAdMsg = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
+                    shape = RoundedCornerShape(10.dp)) {
+                    Text("OK", fontFamily = GameFont, fontWeight = FontWeight.Bold)
+                }
+            }
         )
     }
     if (session.paused && session.status == GameStatus.PLAYING) {
@@ -1493,6 +1559,21 @@ private fun GameScreen(
         )
     }
     if (session.status == GameStatus.WON) {
+        // Natural break: interstitial at most every 4 wins (policy-safe),
+        // shown when leaving the win dialog; navigation proceeds after.
+        fun leaveWin(action: () -> Unit) {
+            val activity = context as? android.app.Activity
+            if (activity == null) { action(); return }
+            val shown = InterstitialAds.maybeShow(
+                activity = activity,
+                winsSinceLastAd = store.winsSinceInterstitial,
+                lastShownMs = store.lastInterstitialMs,
+                onAdShowing = { audio.pauseMusic() },
+                onAdClosed = { if (audio.musicOn) audio.startMusic() },
+                proceed = action
+            )
+            if (shown) store.markInterstitialShown()
+        }
         AlertDialog(
             containerColor = p.surface, shape = RoundedCornerShape(12.dp),
             onDismissRequest = {},
@@ -1515,22 +1596,22 @@ private fun GameScreen(
             },
             confirmButton = {
                 if (level.number < 500) {
-                    Button(onClick = { audio.click(); onNext(level.number + 1) }) {
+                    Button(onClick = { audio.click(); leaveWin { onNext(level.number + 1) } }) {
                         Text("Next ▶", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                     }
                 } else {
-                    Button(onClick = { audio.click(); onHome() }) {
+                    Button(onClick = { audio.click(); leaveWin { onHome() } }) {
                         Text("Home", fontFamily = GameFont, fontWeight = FontWeight.Bold)
                     }
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { audio.click(); restartKey++ }) {
+                    TextButton(onClick = { audio.click(); leaveWin { restartKey++ } }) {
                         Text("Replay", fontFamily = GameFont)
                     }
                     if (level.number < 500) {
-                        TextButton(onClick = { audio.click(); onHome() }) {
+                        TextButton(onClick = { audio.click(); leaveWin { onHome() } }) {
                             Text("Home", fontFamily = GameFont)
                         }
                     }
@@ -1682,19 +1763,48 @@ private fun Board(
                     )
                 }
 
-                // Orphan deflector dots with direction ticks.
-                for ((cell, dot) in session.dots) {
+                // Deflector dots drawn as COINS (user 2026-12-20):
+                // gold coin + rim + inner ring, direction tick kept
+                // readable on top. Collect FX coins scale-pulse,
+                // sparkle and fade after the arrow reaches them.
+                for ((cell, dot) in session.dots + session.coinFx) {
                     val c = centerOf(cell)
                     val dir = dot.deflectTo
-                    drawCircle(p.surface, cellPx * 0.30f, c)
+                    val pulse = session.coinPulse[cell] ?: 0f
+                    val scaleFx = 1f + pulse * 0.55f
+                    val alphaFx = 1f - pulse * 0.85f
+                    val r = cellPx * 0.32f * scaleFx
+                    // coin body + rim + inner ring + shine
+                    drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
                     drawCircle(
-                        if (dir == null) p.textSecondary else p.primary,
-                        cellPx * 0.30f, c, style = Stroke(width = cellPx * 0.07f)
+                        Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
+                        style = Stroke(width = cellPx * 0.07f)
                     )
+                    drawCircle(
+                        Color(0xFFFFE082).copy(alpha = alphaFx), r * 0.68f, c,
+                        style = Stroke(width = cellPx * 0.05f)
+                    )
+                    drawCircle(
+                        Color.White.copy(alpha = 0.75f * alphaFx),
+                        r * 0.20f, c + Offset(-r * 0.35f, -r * 0.35f)
+                    )
+                    if (pulse > 0f) {
+                        // sparkle burst
+                        repeat(6) { i ->
+                            val ang = i * Math.PI.toFloat() / 3f + pulse * 1.2f
+                            val v = Offset(kotlin.math.cos(ang), kotlin.math.sin(ang))
+                            drawLine(
+                                CoinGold.copy(alpha = alphaFx),
+                                c + v * r * 1.05f, c + v * r * (1.35f + pulse * 0.5f),
+                                strokeWidth = cellPx * 0.06f, cap = StrokeCap.Round
+                            )
+                        }
+                    }
                     if (dir != null) {
                         val v = Offset(dir.dc.toFloat(), dir.dr.toFloat())
                         drawLine(
-                            p.primary, c - v * cellPx * 0.16f, c + v * cellPx * 0.22f,
+                            p.primary.copy(alpha = alphaFx),
+                            c - v * cellPx * 0.14f, c + v * cellPx * 0.20f,
                             strokeWidth = cellPx * 0.10f, cap = StrokeCap.Round
                         )
                         val perp = Offset(-v.y, v.x)
@@ -1707,10 +1817,13 @@ private fun Board(
                                 lineTo(base.x - perp.x * cellPx * 0.13f, base.y - perp.y * cellPx * 0.13f)
                                 close()
                             },
-                            p.primary
+                            p.primary.copy(alpha = alphaFx)
                         )
                     } else {
-                        drawCircle(p.textSecondary, cellPx * 0.09f, c)
+                        drawCircle(
+                            Color(0xFFB8860B).copy(alpha = alphaFx),
+                            cellPx * 0.09f, c
+                        )
                     }
                 }
 

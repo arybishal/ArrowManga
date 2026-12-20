@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Play build: fully offline, no self-update install permission.
-         Clean Data Safety: no data collected, no data shared. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Play build: no self-update install permission. AdMob ads ARE
+         included, so INTERNET stays. Play listing must say
+         "Contains ads" and Data Safety must declare advertising ID /
+         data shared with Google for ads. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
 </manifest>

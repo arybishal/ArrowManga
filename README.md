@@ -20,6 +20,7 @@ one of 3 hearts. Clear every arrow to win.
 - Anime/manga UI: white page, ink panel borders, halftone + speed
   lines, red/blue accents, Fredoka gaming font, ink-navy dark mode
 - Sound effects + background music toggles, progress saved on device
+- Full-screen immersive mode (system bars hidden, swipe to reveal)
 - In-app update check from GitHub Releases (github flavor): updates
   install over the old app, no uninstall, no data loss
 
@@ -53,19 +54,28 @@ uninstall-free.
 ## Flavors
 
 - `github`: GitHub-Releases in-app update check.
-- `play`: Play Store build — fully offline, no self-update, no ads,
-  no data collected.
+- `play`: Play Store build — no self-update/install permission.
+  AdMob ads ARE included: listing must say "Contains ads" and Data
+  Safety must declare advertising ID / data shared with Google.
 
 ## Coins, hints and ads
 
 - 5 free hints for every player (granted once, incl. upgrades), then
   1 hint = 100 coins. Clearing levels earns coins (100-250+ per level).
 - Rewarded ad = +50 coins, granted only on the reward callback.
-- **AdMob placeholder:** `AdConfig` in `Ads.kt` currently holds
-  Google's official TEST app/unit IDs and the build ships a labelled
-  test-ad stub (AdMob SDK not in the offline toolchain). Replace both
-  IDs with real AdMob IDs and wire the Play Services Ads SDK before
-  Play/production — test IDs earn nothing. Adding real ads changes
-  Play Data Safety ("Contains ads", ad identifiers) for the play flavor.
+- **AdMob (real IDs since v0.3.1):** Google Mobile Ads SDK integrated.
+  App ID `ca-app-pub-7157236073951823~9173729424` (manifest meta-data +
+  `AdConfig`), real **interstitial** unit
+  `ca-app-pub-7157236073951823/4430181978` shown at the level-complete
+  break at most every 4 wins, min 90s apart, never on app open or
+  mid-gameplay, BGM pauses during the ad, no-fill is graceful.
+- **Rewarded (real unit):** `ca-app-pub-7157236073951823/3698041468`
+  — Watch Ad grants +50 coins ONLY on the reward callback; closing
+  early / no-fill / offline grants nothing. BGM pauses during ads.
+- **app-ads.txt:** host `app-ads.txt` (project root) at the root of the
+  developer website listed on the Play listing / AdMob app, so Google
+  can verify the publisher: `google.com, pub-7157236073951823, DIRECT,
+  f08c47fec0942fa0`.
+- New ad units can take up to ~1 hour to start serving.
 - Music: Dosi & Aisake - Cruising [NCS Release]
-- Wrong sound: freesound_community via Freesound
+- Wrong + coin-collect sounds: freesound_community via Freesound
