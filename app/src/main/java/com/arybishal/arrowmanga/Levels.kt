@@ -118,7 +118,7 @@ fun starsFor(livesLost: Int): Int = when {
     else -> 1
 }
 
-/** Base 100 + 50 per remaining life + 200 Boss / 500 God bonus. Coins mirror score. */
+/** Base 100 + 50 per remaining life + 200 Boss / 500 God bonus. Score only — coins are Economy's flat values. */
 fun scoreFor(levelNumber: Int, livesRemaining: Int): Int =
     100 + 50 * livesRemaining + when (levelTypeFor(levelNumber)) {
         LevelType.BOSS -> 200

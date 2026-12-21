@@ -61,8 +61,10 @@ uninstall-free.
 ## Coins, hints and ads
 
 - 5 free hints for every player (granted once, incl. upgrades), then
-  1 hint = 100 coins. Clearing levels earns coins (100-250+ per level).
-- Rewarded ad = +50 coins, granted only on the reward callback.
+  1 hint = 100 coins. Each board coin an arrow touches collects
+  +1 coin and completing a level pays a flat +10 coins — banked
+  only on first completion (replays bank 0, anti-farming).
+- Rewarded ad = +100 coins, granted only on the reward callback.
 - **AdMob (real IDs since v0.3.1):** Google Mobile Ads SDK integrated.
   App ID `ca-app-pub-7157236073951823~9173729424` (manifest meta-data +
   `AdConfig`), real **interstitial** unit
@@ -70,7 +72,7 @@ uninstall-free.
   break at most every 4 wins, min 90s apart, never on app open or
   mid-gameplay, BGM pauses during the ad, no-fill is graceful.
 - **Rewarded (real unit):** `ca-app-pub-7157236073951823/3698041468`
-  — Watch Ad grants +50 coins ONLY on the reward callback; closing
+  — Watch Ad grants +100 coins ONLY on the reward callback; closing
   early / no-fill / offline grants nothing. BGM pauses during ads.
 - **app-ads.txt:** host `app-ads.txt` (project root) at the root of the
   developer website listed on the Play listing / AdMob app, so Google
@@ -78,4 +80,10 @@ uninstall-free.
   f08c47fec0942fa0`.
 - New ad units can take up to ~1 hour to start serving.
 - Music: Dosi & Aisake - Cruising [NCS Release]
+- Winner jingle: "jingles_STEEL07" from Kenney's 85 Short Music
+  Jingles (CC0 1.0), https://opengameart.org/content/85-short-music-jingles
+  (also https://kenney.nl/assets/music-jingles), loudness-normalized.
+- Game-over sad tone: synthesized in-house (no third-party clip).
+- Winning streak: +1 per first-completion win, reset on Game Over;
+  shown on the home screen (best streak kept).
 - Wrong + coin-collect sounds: freesound_community via Freesound

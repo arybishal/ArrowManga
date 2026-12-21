@@ -102,6 +102,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -199,6 +200,9 @@ private class Store(context: Context) {
     var currentLevel by mutableIntStateOf(prefs.getInt("currentLevel", 1).coerceIn(1, 500))
     var highestUnlocked by mutableIntStateOf(prefs.getInt("highestUnlockedLevel", 1).coerceIn(1, 500))
     var streakDays by mutableIntStateOf(prefs.getInt("streakDays", 0))
+    /** Winning streak: first-completion wins in a row; loss resets. */
+    var winStreak by mutableIntStateOf(prefs.getInt("winStreak", 0))
+    var bestWinStreak by mutableIntStateOf(prefs.getInt("bestWinStreak", 0))
     var stars by mutableStateOf<Map<Int, Int>>(parseStars(prefs.getString("stars", "") ?: ""))
     var soundOn by mutableStateOf(prefs.getBoolean("soundEnabled", true))
     var musicOn by mutableStateOf(prefs.getBoolean("musicEnabled", true))
@@ -235,6 +239,7 @@ private class Store(context: Context) {
             .putInt("currentLevel", currentLevel)
             .putInt("highestUnlockedLevel", highestUnlocked)
             .putInt("streakDays", streakDays)
+            .putInt("winStreak", winStreak).putInt("bestWinStreak", bestWinStreak)
             .putString("stars", stars.entries.joinToString(",") { "${it.key}:${it.value}" })
             .putBoolean("soundEnabled", soundOn).putBoolean("musicEnabled", musicOn)
             .putInt("musicVolume", musicVolume).putInt("sfxVolume", sfxVolume)
@@ -257,18 +262,31 @@ private class Store(context: Context) {
         if (level in 1..highestUnlocked) { currentLevel = level; save() }
     }
 
-    /** Records a win; returns stars to score. Coins mirror the score. */
-    fun recordComplete(level: Int, livesLost: Int, livesRemaining: Int): Pair<Int, Int> {
+    /**
+     * Records a win; returns (stars, score, coin reward). Score is
+     * unchanged, but coins are NOT the score anymore (2026-12-22):
+     * collected board coins (+1 each) + flat +10 level bonus bank
+     * only on first completion; replays bank 0.
+     */
+    fun recordComplete(
+        level: Int, livesLost: Int, livesRemaining: Int, collectedCoins: Int
+    ): Triple<Int, Int, Economy.WinReward> {
         val earnedStars = starsFor(livesLost)
         val score = scoreFor(level, livesRemaining)
+        val reward = Economy.winReward(
+            collectedCoins,
+            Economy.isFirstCompletion(level, stars.keys, highestUnlocked)
+        )
+        winStreak = Economy.nextWinStreak(winStreak, reward.firstCompletion)
+        if (winStreak > bestWinStreak) bestWinStreak = winStreak
         if (earnedStars > (stars[level] ?: 0)) stars = stars + (level to earnedStars)
         totalScore += score
-        coins += score
+        coins += reward.bankedCoins
         winsSinceInterstitial++
         highestUnlocked = maxOf(highestUnlocked, minOf(500, level + 1))
         if (level >= currentLevel) currentLevel = minOf(500, level + 1)
         save()
-        return earnedStars to score
+        return Triple(earnedStars, score, reward)
     }
 
     /** Pay for one hint: free hints first, then 100 coins. */
@@ -283,6 +301,9 @@ private class Store(context: Context) {
     }
 
     fun addCoins(amount: Int) { if (amount > 0) { coins += amount; save() } }
+
+    /** Game Over (hearts/timer out) resets the winning streak. */
+    fun recordLoss() { winStreak = Economy.winStreakAfterLoss(); save() }
 
     /** Called when an interstitial actually showed: reset cadence. */
     fun markInterstitialShown() {
@@ -325,6 +346,8 @@ private class Audio(context: Context) {
     private var swooshId = 0
     private var daaangId = 0
     private var coinId = 0
+    private var winnerId = 0
+    private var gameOverId = 0
     private var music: MediaPlayer? = null
     var soundOn = true
     var musicOn = true
@@ -337,6 +360,8 @@ private class Audio(context: Context) {
             appContext.assets.openFd("audio/swipe.mp3").use { swooshId = pool.load(it, 1) }
             appContext.assets.openFd("audio/wrong.mp3").use { daaangId = pool.load(it, 1) }
             appContext.assets.openFd("audio/collectcoin.mp3").use { coinId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/winner.ogg").use { winnerId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/gameover.ogg").use { gameOverId = pool.load(it, 1) }
         }
     }
 
@@ -351,6 +376,10 @@ private class Audio(context: Context) {
     fun daaang() = play(daaangId, 1f, 2)
     /** Coin collect (freesound_community) when a sliding arrow reaches a coin dot. */
     fun coin() = play(coinId, 1f, 2)
+    /** Winner celebration jingle (Kenney, CC0). */
+    fun winner() = play(winnerId, 1f, 3)
+    /** Sad descending game-over tone (synthesized in-house). */
+    fun gameOver() = play(gameOverId, 1f, 3)
 
     /** Apply music slider live to the playing BGM. */
     fun applyMusicVolume() {
@@ -728,7 +757,7 @@ private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) 
 
 /**
  * Real AdMob rewarded ad (owner's rewarded unit in AdConfig):
- * +50 coins granted ONLY on the reward callback. No-fill/offline/
+ * +100 coins granted ONLY on the reward callback. No-fill/offline/
  * closed-early grants nothing and shows a friendly message.
  */
 private fun showRewardedAd(
@@ -829,10 +858,22 @@ private fun MenuScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CoinCounter(p, store.coins)
-                    if (store.streakDays > 0) {
-                        Spacer(Modifier.width(14.dp))
-                        Text("🔥 ${store.streakDays}", color = p.text, fontSize = 16.sp,
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(BlockedRed)
+                            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text("🔥 Streak x${store.winStreak}", color = Color.White,
+                            fontSize = 16.sp, maxLines = 1, softWrap = false,
                             fontWeight = FontWeight.Black, fontFamily = GameFont)
+                        if (store.bestWinStreak > 0) {
+                            Text("Best x${store.bestWinStreak}",
+                                color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp,
+                                maxLines = 1, softWrap = false,
+                                fontWeight = FontWeight.Bold, fontFamily = GameFont)
+                        }
                     }
                 }
                 Row {
@@ -1101,7 +1142,7 @@ private fun SettingsScreen(
 
         ToggleRow("Dark mode", "Ink navy manga theme", dark) { store.setDark(it) }
         ToggleRow("Sound effects", "Clicks, swipes and wrong-move alert", store.soundOn) { store.setSound(it) }
-        ToggleRow("Music", "Dosi & Aisake - Cruising [NCS Release]", store.musicOn) { store.setMusic(it) }
+        ToggleRow("Music", "Background music", store.musicOn) { store.setMusic(it) }
         ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
 
         @Composable
@@ -1131,23 +1172,6 @@ private fun SettingsScreen(
             audio.coin() // preview at the new level
         }
 
-        Spacer(Modifier.height(12.dp))
-        Text("Your progress", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = GameFont)
-        Spacer(Modifier.height(8.dp))
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
-                .padding(16.dp)
-        ) {
-            Text("Levels cleared: ${store.stars.size} / 500", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
-            Text("Coins: ${store.coins}   •   Total score: ${store.totalScore}",
-                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
-            Text("Free hints left: ${store.freeHints}   •   Hint cost: ${Economy.HINT_COST_COINS} coins",
-                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
-            Text("Current level: ${store.currentLevel}   •   Streak: ${store.streakDays} day(s)",
-                color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = GameFont)
-        }
 
         Spacer(Modifier.height(22.dp))
         Text("Updates", color = p.text, fontSize = 17.sp,
@@ -1175,39 +1199,6 @@ private fun SettingsScreen(
         Text("ArrowManga v${BuildConfig.VERSION_NAME}", color = p.textSecondary,
             fontSize = 13.sp, fontFamily = GameFont)
 
-        Spacer(Modifier.height(22.dp))
-        Text("Credits", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = GameFont)
-        Spacer(Modifier.height(8.dp))
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
-                .padding(16.dp)
-        ) {
-            Text(
-                "ArrowManga is a Kotlin/Jetpack Compose port of the open-source " +
-                    "arrow-escape game by gtxPrime, used under the MIT License. " +
-                    "Game logic, levels, artwork and sounds are credited to the " +
-                    "original project.",
-                color = p.text, fontSize = 14.sp, fontFamily = GameFont
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "github.com/gtxPrime/arrow-escape",
-                color = p.primary, fontSize = 14.sp,
-                fontWeight = FontWeight.Bold, fontFamily = GameFont,
-                modifier = Modifier.clickable {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/gtxPrime/arrow-escape"))
-                        )
-                    }
-                }
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Music: Dosi & Aisake - Cruising [NCS Release]. Wrong + coin-collect sounds: freesound_community (Freesound). Font: Fredoka (SIL Open Font License).",
-                color = p.textSecondary, fontSize = 13.sp, fontFamily = GameFont)
-        }
         Spacer(Modifier.height(28.dp))
     }
 }
@@ -1233,6 +1224,14 @@ private class GameSession(val level: Level) {
     val totalTime: Int = timeLeft
     var winStars by mutableIntStateOf(0)
     var winScore by mutableIntStateOf(0)
+    var winReward by mutableStateOf<Economy.WinReward?>(null)
+    // Board coins collected this attempt (+1 each, once per coin).
+    // Pending until the level is completed; restart/lose/quit loses
+    // them (new session / never banked).
+    var collectedCoinCells by mutableStateOf<Set<Cell>>(emptySet())
+    val pendingCoins: Int get() = collectedCoinCells.size * Economy.BOARD_COIN_VALUE
+    /** Floating "+1" progress per coin cell, 0..1. */
+    val coinFloat = mutableStateMapOf<Cell, Float>()
     var recorded = false
     // Coin-dot collect FX: consumed deflector coins stay visible while
     // the arrow slides to them, pulse/sparkle on contact, then fade.
@@ -1280,14 +1279,15 @@ private fun GameScreen(
             session.remaining.isEmpty() -> {
                 if (!session.recorded) {
                     session.recorded = true
-                    val (stars, score) = store.recordComplete(
-                        level.number, session.livesLost, session.lives
+                    val (stars, score, reward) = store.recordComplete(
+                        level.number, session.livesLost, session.lives,
+                        session.pendingCoins
                     )
                     session.winStars = stars
                     session.winScore = score
+                    session.winReward = reward
                 }
                 session.status = GameStatus.WON
-                audio.swoosh()
             }
             session.sliding.isEmpty() &&
                 GameLogic.isDeadlocked(level, session.remaining, session.dots) -> {
@@ -1349,31 +1349,48 @@ private fun GameScreen(
             // (finishExit). Locked 2026-12-20: tap must visibly slide
             // out with animation, never disappear instantly.
             val travelCells = exitTravelCells(level.arrows[idx].path.size, info.route.size)
-            val duration = (travelCells * 75).coerceIn(520, 1500)
+            val duration = (travelCells * 85).coerceIn(600, 1600)
+            // Soft ease-in start, gentle acceleration out (flowing).
+            val slideEasing = CubicBezierEasing(0.45f, 0f, 0.80f, 0.45f)
             // Coin collect: when the head reaches each consumed coin
             // cell on its route, play collect sound + pulse once.
             for (cell in info.consumed) {
                 val routeIdx = info.route.indexOf(cell)
                 if (routeIdx < 0) continue
                 val headCells = routeIdx + 1f
-                val contactMs = (duration * (headCells / travelCells)).toLong()
+                // Invert easing so coin sound fires exactly when the
+                // head visually reaches the coin.
+                val targetProgress = (headCells / travelCells).coerceIn(0f, 1f)
+                var lo = 0f; var hi = 1f
+                repeat(24) {
+                    val mid = (lo + hi) / 2f
+                    if (slideEasing.transform(mid) < targetProgress) lo = mid else hi = mid
+                }
+                val contactMs = (duration * (lo + hi) / 2f).toLong()
                 scope.launch {
                     delay(contactMs)
                     if (cell !in session.coinFx) return@launch
                     audio.coin()
+                    // +1 coin, once per coin per attempt.
+                    if (cell !in session.collectedCoinCells) {
+                        session.collectedCoinCells =
+                            session.collectedCoinCells + cell
+                    }
                     val pulseAnim = Animatable(0f)
-                    pulseAnim.animateTo(1f, tween(450)) {
-                        session.coinPulse[cell] = value
+                    pulseAnim.animateTo(1f, tween(750)) {
+                        session.coinPulse[cell] = (value / 0.6f).coerceAtMost(1f)
+                        session.coinFloat[cell] = value
                     }
                     session.coinFx = session.coinFx - cell
                     session.coinPulse.remove(cell)
+                    session.coinFloat.remove(cell)
                 }
             }
             scope.launch {
                 val anim = Animatable(0f)
                 anim.animateTo(
                     1f,
-                    tween(duration, easing = CubicBezierEasing(0.45f, 0f, 0.85f, 0.60f))
+                    tween(duration, easing = slideEasing)
                 ) {
                     session.slideProgress[idx] = value
                 }
@@ -1426,6 +1443,23 @@ private fun GameScreen(
         }
     }
 
+    // Win / game-over jingles: once when the dialog state is entered,
+    // BGM ducks (pauses) briefly, then resumes per settings.
+    LaunchedEffect(session.status) {
+        when (session.status) {
+            GameStatus.WON -> {
+                audio.pauseMusic(); audio.winner()
+                delay(1700); if (audio.musicOn) audio.startMusic()
+            }
+            GameStatus.GAME_OVER -> {
+                store.recordLoss()
+                audio.pauseMusic(); audio.gameOver()
+                delay(1800); if (audio.musicOn) audio.startMusic()
+            }
+            else -> {}
+        }
+    }
+
     val type = level.type
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         // HUD
@@ -1445,7 +1479,7 @@ private fun GameScreen(
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
             }
-            CoinCounter(p, store.coins)
+            CoinCounter(p, store.coins + if (session.recorded) 0 else session.pendingCoins)
             Spacer(Modifier.width(10.dp))
             IconChip(p, "❚❚") {
                 audio.click()
@@ -1558,7 +1592,9 @@ private fun GameScreen(
             text = {
                 Text(
                     "A hint costs ${Economy.HINT_COST_COINS} coins. You have ${store.coins} coins.\n" +
-                        "Clear levels to earn coins, or watch an ad for +${Economy.REWARDED_AD_COINS} coins.",
+                        "Collect board coins (+${Economy.BOARD_COIN_VALUE} each), finish a level " +
+                        "for +${Economy.LEVEL_COMPLETE_COINS} coins, or watch an ad for " +
+                        "+${Economy.REWARDED_AD_COINS} coins.",
                     fontFamily = GameFont
                 )
             },
@@ -1653,8 +1689,33 @@ private fun GameScreen(
                     modifier = Modifier.fillMaxWidth()) {
                     StarsRow(p, session.winStars, size = 40)
                     Spacer(Modifier.height(10.dp))
-                    Text("Score +${session.winScore}   •   Coins +${session.winScore}",
+                    Text("Score +${session.winScore}",
                         fontFamily = GameFont, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    session.winReward?.let { r ->
+                        if (r.firstCompletion) {
+                            Text(
+                                "🪙 Coins collected +${r.collectedCoins}  •  " +
+                                    "Level complete +${r.levelBonus}",
+                                fontFamily = GameFont, fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text("Total +${r.bankedCoins} coins",
+                                fontFamily = GameFont, fontWeight = FontWeight.Black,
+                                fontSize = 16.sp)
+                        } else {
+                            Text(
+                                "🪙 Coins collected ${r.collectedCoins}  •  " +
+                                    "Replay — coins already earned",
+                                fontFamily = GameFont, fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                    if (store.winStreak > 0) {
+                        Text("🔥 Winning streak x${store.winStreak}",
+                            fontFamily = GameFont, fontWeight = FontWeight.Black,
+                            fontSize = 15.sp)
+                    }
                     Text("Moves ${session.moves} • Lives left ${session.lives}",
                         fontFamily = GameFont, color = p.textSecondary)
                 }
@@ -1918,6 +1979,22 @@ private fun Board(
                     }
                 }
 
+                // Floating "+1" over freshly collected coins.
+                for ((cell, progress) in session.coinFloat) {
+                    val c = centerOf(cell)
+                    val paint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(184, 134, 11)
+                        textSize = cellPx * 0.62f
+                        isFakeBoldText = true
+                        textAlign = android.graphics.Paint.Align.CENTER
+                        alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "+${Economy.BOARD_COIN_VALUE}",
+                        c.x, c.y - cellPx * (0.45f + progress * 0.9f), paint
+                    )
+                }
+
                 // Arrows (sliding ones last, on top).
                 val ordered = session.remaining.sortedBy { if (it in session.sliding) 1 else 0 }
                 for (idx in ordered) {
@@ -1933,39 +2010,61 @@ private fun Board(
                         val spine = arrow.path.reversed() + info.route
                         val travel = progress *
                             exitTravelCells(arrow.path.size, info.route.size)
-                        fun pointAt(coord: Float): Offset {
-                            // Extrapolate past the spine end along the
-                            // final exit direction (after any deflector
-                            // turn) so the whole arrow leaves the
-                            // board/screen instead of clamping/shrinking.
-                            val last = (spine.size - 1).toFloat()
-                            return when {
-                                coord <= 0f -> {
-                                    val a = centerOf(spine[0])
-                                    val b = centerOf(spine[1])
-                                    a + (a - b) * (-coord)
-                                }
-                                coord >= last -> {
-                                    val a = centerOf(spine[spine.size - 2])
-                                    val b = centerOf(spine.last())
-                                    b + (b - a) * (coord - last)
-                                }
-                                else -> {
-                                    val i = coord.toInt().coerceAtMost(spine.size - 2)
-                                    val f = coord - i
-                                    val a = centerOf(spine[i])
-                                    val b = centerOf(spine[i + 1])
-                                    a + (b - a) * f
-                                }
+                        // Smooth flowing body (2026-12-22): arc-length
+                        // parameterised motion over a corner-filleted
+                        // spine, sampled every 0.2 cell, so the arrow
+                        // flows around bends like a rope — no angular
+                        // per-cell stepping. Extrapolated end points
+                        // let the whole arrow leave the board.
+                        val raw = spine.map { centerOf(it) }
+                        val ext = listOf(raw.first() + (raw.first() - raw[1]) * 2f) +
+                            raw + listOf(raw.last() + (raw.last() - raw[raw.size - 2]) * 4f)
+                        val smooth = mutableListOf(ext.first())
+                        for (i in 1 until ext.size - 1) {
+                            val prev = ext[i - 1]; val corner = ext[i]; val next = ext[i + 1]
+                            val dPrev = hypot(corner.x - prev.x, corner.y - prev.y)
+                            val dNext = hypot(next.x - corner.x, next.y - corner.y)
+                            val trim = minOf(dPrev, dNext) * 0.45f
+                            if (trim < 0.01f) { smooth.add(corner); continue }
+                            val a = corner - (corner - prev) / dPrev * trim
+                            val b = corner + (next - corner) / dNext * trim
+                            smooth.add(a)
+                            for (step in 1..7) {
+                                val t = step / 8f
+                                val u = 1f - t
+                                smooth.add(
+                                    a * (u * u) + corner * (2f * u * t) + b * (t * t)
+                                )
                             }
+                            smooth.add(b)
                         }
-                        positions = arrow.path.indices.map { i ->
-                            pointAt((arrow.path.size - 1 - i) + travel)
+                        smooth.add(ext.last())
+                        val cum = FloatArray(smooth.size)
+                        for (i in 1 until smooth.size) {
+                            cum[i] = cum[i - 1] + hypot(
+                                smooth[i].x - smooth[i - 1].x,
+                                smooth[i].y - smooth[i - 1].y
+                            )
+                        }
+                        // Arc position: ext starts 2 cells before spine[0].
+                        fun pointAtArc(cells: Float): Offset {
+                            val target = ((cells + 2f) * cellPx).coerceIn(0f, cum.last())
+                            var i = 1
+                            while (i < cum.size - 1 && cum[i] < target) i++
+                            val seg = cum[i] - cum[i - 1]
+                            val f = if (seg > 0.01f) (target - cum[i - 1]) / seg else 0f
+                            return smooth[i - 1] + (smooth[i] - smooth[i - 1]) * f
                         }
                         val headCoord = (arrow.path.size - 1) + travel
-                        val ahead = pointAt(headCoord + 0.5f)
-                        val head = positions.first()
-                        val delta = ahead - head
+                        val tailCoord = travel
+                        val sampleCount =
+                            maxOf(2, ((headCoord - tailCoord) / 0.2f).toInt() + 1)
+                        positions = (0 until sampleCount).map { k ->
+                            pointAtArc(headCoord - k * 0.2f)
+                        }
+                        val ahead = pointAtArc(headCoord + 0.35f)
+                        val behind = pointAtArc(headCoord - 0.35f)
+                        val delta = ahead - behind
                         val len = hypot(delta.x, delta.y)
                         headVec = if (len > 0.01f) delta / len
                         else Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
@@ -2029,10 +2128,26 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     pts: List<Offset>, headVec: Offset, cellPx: Float, color: Color, widthScale: Float
 ) {
     if (pts.isEmpty()) return
+    // Rounded corner fillets (quadratic bezier) so bends look soft,
+    // not angular/triangular. [pts] is head-first; draw tail to head.
+    val ordered = pts.reversed()
     val body = Path().apply {
-        val tail = pts.last()
-        moveTo(tail.x, tail.y)
-        for (i in pts.size - 2 downTo 0) lineTo(pts[i].x, pts[i].y)
+        moveTo(ordered.first().x, ordered.first().y)
+        for (i in 1 until ordered.size - 1) {
+            val prev = ordered[i - 1]; val corner = ordered[i]; val next = ordered[i + 1]
+            val dPrev = hypot(corner.x - prev.x, corner.y - prev.y)
+            val dNext = hypot(next.x - corner.x, next.y - corner.y)
+            val trim = minOf(minOf(dPrev, dNext) * 0.45f, cellPx * 0.45f)
+            if (trim < 0.01f) {
+                lineTo(corner.x, corner.y)
+            } else {
+                val a = corner - (corner - prev) / dPrev * trim
+                val b = corner + (next - corner) / dNext * trim
+                lineTo(a.x, a.y)
+                quadraticBezierTo(corner.x, corner.y, b.x, b.y)
+            }
+        }
+        lineTo(ordered.last().x, ordered.last().y)
     }
     drawPath(
         body, color,
