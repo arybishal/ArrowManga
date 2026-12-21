@@ -33,8 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +69,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -92,6 +92,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -200,6 +202,10 @@ private class Store(context: Context) {
     var stars by mutableStateOf<Map<Int, Int>>(parseStars(prefs.getString("stars", "") ?: ""))
     var soundOn by mutableStateOf(prefs.getBoolean("soundEnabled", true))
     var musicOn by mutableStateOf(prefs.getBoolean("musicEnabled", true))
+    var musicVolume by mutableIntStateOf(
+        AudioVolume.clampPercent(prefs.getInt("musicVolume", AudioVolume.DEFAULT_MUSIC_PERCENT)))
+    var sfxVolume by mutableIntStateOf(
+        AudioVolume.clampPercent(prefs.getInt("sfxVolume", AudioVolume.DEFAULT_SFX_PERCENT)))
     var vibrationOn by mutableStateOf(prefs.getBoolean("vibrationEnabled", true))
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode by mutableIntStateOf(prefs.getInt("themeMode", 0))
@@ -231,6 +237,7 @@ private class Store(context: Context) {
             .putInt("streakDays", streakDays)
             .putString("stars", stars.entries.joinToString(",") { "${it.key}:${it.value}" })
             .putBoolean("soundEnabled", soundOn).putBoolean("musicEnabled", musicOn)
+            .putInt("musicVolume", musicVolume).putInt("sfxVolume", sfxVolume)
             .putBoolean("vibrationEnabled", vibrationOn).putInt("themeMode", themeMode)
             .putInt("winsSinceInterstitial", winsSinceInterstitial)
             .putLong("lastInterstitialMs", lastInterstitialMs)
@@ -286,6 +293,18 @@ private class Store(context: Context) {
 
     fun setSound(v: Boolean) { soundOn = v; save() }
     fun setMusic(v: Boolean) { musicOn = v; save() }
+    // Moving a slider above 0 turns its toggle on; 0 mutes. Toggle off
+    // still overrides a non-zero slider.
+    fun updateMusicVolume(pct: Int) {
+        musicVolume = AudioVolume.clampPercent(pct)
+        if (musicVolume > 0) musicOn = true
+        save()
+    }
+    fun updateSfxVolume(pct: Int) {
+        sfxVolume = AudioVolume.clampPercent(pct)
+        if (sfxVolume > 0) soundOn = true
+        save()
+    }
     fun setVibration(v: Boolean) { vibrationOn = v; save() }
     fun setDark(dark: Boolean) { themeMode = if (dark) 2 else 1; save() }
 }
@@ -309,6 +328,8 @@ private class Audio(context: Context) {
     private var music: MediaPlayer? = null
     var soundOn = true
     var musicOn = true
+    var musicVolume = AudioVolume.DEFAULT_MUSIC_PERCENT
+    var sfxVolume = AudioVolume.DEFAULT_SFX_PERCENT
 
     init {
         runCatching {
@@ -319,12 +340,23 @@ private class Audio(context: Context) {
         }
     }
 
-    fun click() { if (soundOn && clickId != 0) pool.play(clickId, 0.7f, 0.7f, 1, 0, 1f) }
-    fun swoosh() { if (soundOn && swooshId != 0) pool.play(swooshId, 0.9f, 0.9f, 1, 0, 1f) }
+    private fun play(id: Int, base: Float, priority: Int) {
+        if (!soundOn || id == 0) return
+        val v = AudioVolume.sfxGain(base, sfxVolume)
+        if (v > 0f) pool.play(id, v, v, priority, 0, 1f)
+    }
+    fun click() = play(clickId, 0.7f, 1)
+    fun swoosh() = play(swooshId, 0.9f, 1)
     /** Loud wrong-move "daaang" buzzer (own synthesized tone). */
-    fun daaang() { if (soundOn && daaangId != 0) pool.play(daaangId, 1f, 1f, 2, 0, 1f) }
+    fun daaang() = play(daaangId, 1f, 2)
     /** Coin collect (freesound_community) when a sliding arrow reaches a coin dot. */
-    fun coin() { if (soundOn && coinId != 0) pool.play(coinId, 1f, 1f, 2, 0, 1f) }
+    fun coin() = play(coinId, 1f, 2)
+
+    /** Apply music slider live to the playing BGM. */
+    fun applyMusicVolume() {
+        val v = AudioVolume.musicGain(musicVolume)
+        runCatching { music?.setVolume(v, v) }
+    }
 
     fun startMusic() {
         if (!musicOn) return
@@ -335,7 +367,8 @@ private class Audio(context: Context) {
                     setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                     afd.close()
                     isLooping = true
-                    setVolume(0.30f, 0.30f) // BGM under SFX
+                    val v = AudioVolume.musicGain(musicVolume)
+                    setVolume(v, v) // slider-controlled, default under SFX
                     prepare()
                 }
             }
@@ -445,7 +478,12 @@ private fun ArrowMangaApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     DisposableEffect(Unit) { onDispose { audio.release() } }
-    LaunchedEffect(store.soundOn) { audio.soundOn = store.soundOn }
+    LaunchedEffect(store.soundOn, store.sfxVolume) {
+        audio.soundOn = store.soundOn; audio.sfxVolume = store.sfxVolume
+    }
+    LaunchedEffect(store.musicVolume) {
+        audio.musicVolume = store.musicVolume; audio.applyMusicVolume()
+    }
 
     val colors = if (dark) darkColorScheme(
         primary = p.primary, background = p.bg, surface = p.surface,
@@ -1066,6 +1104,33 @@ private fun SettingsScreen(
         ToggleRow("Music", "Dosi & Aisake - Cruising [NCS Release]", store.musicOn) { store.setMusic(it) }
         ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
 
+        @Composable
+        fun VolumeRow(label: String, percent: Int, onChange: (Int) -> Unit, onFinished: () -> Unit) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(label, color = p.text, fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
+                    Text("$percent%", color = p.textSecondary, fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold, fontFamily = GameFont)
+                }
+                Slider(
+                    value = percent.toFloat(),
+                    onValueChange = { onChange(it.toInt()) },
+                    onValueChangeFinished = onFinished,
+                    valueRange = 0f..100f
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        VolumeRow("🎵 Music volume", store.musicVolume, { store.updateMusicVolume(it) }) {}
+        VolumeRow("🔊 Sound effects volume", store.sfxVolume, { store.updateSfxVolume(it) }) {
+            audio.coin() // preview at the new level
+        }
+
         Spacer(Modifier.height(12.dp))
         Text("Your progress", color = p.text, fontSize = 17.sp,
             fontWeight = FontWeight.Black, fontFamily = GameFont)
@@ -1370,13 +1435,13 @@ private fun GameScreen(
             Column(Modifier.weight(1f)) {
                 Text(
                     "Level ${level.number}" + if (type.isSpecial) "  •  ${type.label}" else "",
-                    color = p.text, fontSize = 21.sp,
+                    color = p.text, fontSize = 19.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
                 Text(
                     "${level.name} • ${level.difficultyLabel} • " +
                         "${session.remaining.size} arrows left",
-                    color = p.textSecondary, fontSize = 12.sp,
+                    color = p.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
             }
@@ -1467,7 +1532,7 @@ private fun GameScreen(
                 Text(
                     if (store.freeHints > 0) "💡 HINT x${store.freeHints} FREE"
                     else "💡 HINT ${Economy.HINT_COST_COINS} coin",
-                    color = p.text, fontSize = 17.sp,
+                    color = p.text, fontSize = 15.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
             OutlinedButton(
@@ -1477,7 +1542,7 @@ private fun GameScreen(
                 border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface)
             ) {
-                Text("↻ Restart", color = p.text, fontSize = 18.sp,
+                Text("↻ Restart", color = p.text, fontSize = 16.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
         }
@@ -1692,9 +1757,21 @@ private fun Board(
 ) {
     var scale by remember(level.number, restartKey) { mutableFloatStateOf(1f) }
     var offset by remember(level.number, restartKey) { mutableStateOf(Offset.Zero) }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        scale = (scale * zoomChange).coerceIn(1f, 4.5f)
-        offset += panChange
+    var boardPx by remember(level.number, restartKey) { mutableFloatStateOf(0f) }
+    // v0.3.2 zoom fix: focal-point pinch, pan clamped to board edges,
+    // offset forced to zero at 1x so taps/drags can never shift board.
+    fun applyGesture(centroid: Offset, pan: Offset, zoom: Float) {
+        if (boardPx <= 0f) return
+        // At 1x, a one-finger drag must not pan (it ate arrow taps and
+        // shifted the board in the user video); only pinch zoom starts.
+        val effectivePan = if (scale > 1.001f || zoom != 1f) pan else Offset.Zero
+        val (newScale, newOffset) = ZoomMath.applyTransform(
+            scale, ZoomMath.Vec(offset.x, offset.y), boardPx,
+            ZoomMath.Vec(centroid.x, centroid.y),
+            ZoomMath.Vec(effectivePan.x, effectivePan.y), zoom
+        )
+        scale = newScale
+        offset = Offset(newOffset.x, newOffset.y)
     }
     val pulse = rememberInfiniteTransition(label = "hint")
     val pulseAlpha by pulse.animateFloat(
@@ -1707,23 +1784,33 @@ private fun Board(
     }
 
     BoxWithConstraints(
-        // No clip here: exiting arrows must slide visibly beyond the
-        // board edge (background/border shapes stay rounded).
+        // v0.3.2: strictly clipped inside the board frame — zoomed
+        // arrows/coins can never spill over HUD or buttons.
         Modifier.fillMaxSize()
+            .clip(RoundedCornerShape(12.dp))
             .background(p.surface, RoundedCornerShape(12.dp))
-            .border(3.dp, p.text, RoundedCornerShape(12.dp))
     ) {
         val boardDp = minOf(maxWidth, maxHeight)
         Box(
             Modifier.size(boardDp).align(Alignment.Center)
-                .transformable(transformState)
+                .clipToBounds()
+                .onSizeChanged { boardPx = it.width.toFloat() }
+                .pointerInput(level.number, restartKey) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        applyGesture(centroid, pan, zoom)
+                    }
+                }
                 .pointerInput(level.number, restartKey) {
                     detectTapGestures { tap ->
-                        val cellPx = size.width / level.gridSize.toFloat()
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val point = center + (tap - center - offset) / scale
-                        val tapCol = point.x / cellPx
-                        val tapRow = point.y / cellPx
+                        val point = ZoomMath.screenToBoard(
+                            ZoomMath.Vec(tap.x, tap.y), scale,
+                            ZoomMath.Vec(offset.x, offset.y), size.width.toFloat()
+                        )
+                        val frac = ZoomMath.boardToCell(
+                            point, size.width.toFloat(), level.gridSize
+                        )
+                        val tapCol = frac.x
+                        val tapRow = frac.y
                         var best: Int? = null
                         var bestDist = 0.68f
                         for (idx in session.remaining) {
@@ -1746,9 +1833,13 @@ private fun Board(
                     translationX = offset.x; translationY = offset.y
                 }
             ) {
-                val cellPx = size.width / level.gridSize
-                fun centerOf(cell: Cell) =
-                    Offset((cell.col + 0.5f) * cellPx, (cell.row + 0.5f) * cellPx)
+                // Inset so edge coins/arrows fit fully inside frame.
+                val cellPx = ZoomMath.cellPx(size.width, level.gridSize)
+                val originPx = ZoomMath.originPx(size.width, level.gridSize)
+                fun centerOf(cell: Cell) = Offset(
+                    originPx + (cell.col + 0.5f) * cellPx,
+                    originPx + (cell.row + 0.5f) * cellPx
+                )
 
                 // Mask silhouette dots.
                 val maskCells = if (level.mask.isEmpty()) {
@@ -1904,6 +1995,26 @@ private fun Board(
                 }
             }
         }
+        if (ZoomMath.isZoomed(scale)) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(10.dp)
+                    .background(p.surface, RoundedCornerShape(50))
+                    .border(2.dp, p.text, RoundedCornerShape(50))
+                    .clickable { scale = 1f; offset = Offset.Zero }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "⤢ Reset zoom", color = p.text, fontSize = 13.sp,
+                    maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.Bold, fontFamily = GameFont
+                )
+            }
+        }
+        // Frame border always on top of clipped board content.
+        Box(
+            Modifier.fillMaxSize()
+                .border(3.dp, p.text, RoundedCornerShape(12.dp))
+        )
     }
 }
 
