@@ -21,7 +21,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -92,6 +91,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -341,6 +341,9 @@ private class Audio(context: Context) {
     private var coinId = 0
     private var winnerId = 0
     private var gameOverId = 0
+    private var hintId = 0
+    private var pauseResumeId = 0
+    private var levelStartId = 0
     private var music: MediaPlayer? = null
     var soundOn = true
     var musicOn = true
@@ -360,12 +363,15 @@ private class Audio(context: Context) {
             }
         }
         runCatching {
-            appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/click.mp3").use { clickId = pool.load(it, 1) }
             appContext.assets.openFd("audio/swipe.mp3").use { swooshId = pool.load(it, 1) }
             appContext.assets.openFd("audio/wrong.mp3").use { daaangId = pool.load(it, 1) }
             appContext.assets.openFd("audio/collectcoin.mp3").use { coinId = pool.load(it, 1) }
-            appContext.assets.openFd("audio/winner.ogg").use { winnerId = pool.load(it, 1) }
-            appContext.assets.openFd("audio/gameover.ogg").use { gameOverId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/winner.mp3").use { winnerId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/gameover.mp3").use { gameOverId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/hint.mp3").use { hintId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/pause_resume.mp3").use { pauseResumeId = pool.load(it, 1) }
+            appContext.assets.openFd("audio/level_start.mp3").use { levelStartId = pool.load(it, 1) }
         }
     }
 
@@ -375,16 +381,24 @@ private class Audio(context: Context) {
         val v = AudioVolume.sfxGain(base, sfxVolume)
         if (v > 0f) pool.play(id, v, v, priority, 0, 1f)
     }
+    /** All button clicks (user-supplied Button_Click.mp3). */
     fun click() = play(clickId, 0.7f, 1)
+    /** Valid arrow click / slide-out start (user-supplied arrow_clicl.mp3). */
     fun swoosh() = play(swooshId, 0.9f, 1)
-    /** Loud wrong-move "daaang" buzzer (own synthesized tone). */
+    /** Invalid/blocked arrow touch (user-supplied invalid_arrow_touch.mp3). */
     fun daaang() = play(daaangId, 1f, 2)
-    /** Coin collect (freesound_community) when a sliding arrow reaches a coin dot. */
+    /** Coin touch (user-supplied coin_touch_sound.mp3) when a sliding arrow reaches a coin. */
     fun coin() = play(coinId, 1f, 2)
-    /** Winner celebration jingle (Kenney, CC0). */
+    /** Level-complete celebration (user-supplied game_wiiner.mp3, 3.3s). */
     fun winner() = play(winnerId, 1f, 3)
-    /** Sad descending game-over tone (synthesized in-house). */
+    /** Game Over (user-supplied gameover.mp3). */
     fun gameOver() = play(gameOverId, 1f, 3)
+    /** Hint used (user-supplied hint.mp3). */
+    fun hint() = play(hintId, 1f, 2)
+    /** Pause AND resume (user-supplied Pause__Resume.mp3). */
+    fun pauseResume() = play(pauseResumeId, 0.9f, 2)
+    /** Level start (user-supplied level_start.mp3). */
+    fun levelStart() = play(levelStartId, 0.9f, 2)
 
     /** Apply music slider live to the playing BGM. */
     fun applyMusicVolume() {
@@ -569,7 +583,7 @@ private fun ArrowMangaApp() {
                             ) {
                                 Text("Could not load level $gameLevel.", color = p.text)
                                 Spacer(Modifier.height(16.dp))
-                                Button(onClick = { screen = Screen.MENU }) { Text("Home") }
+                                Button(onClick = { audio.click(); screen = Screen.MENU }) { Text("Home") }
                             }
                         } else {
                             GameScreen(
@@ -595,7 +609,7 @@ private fun ArrowMangaApp() {
                         title = { Text("Update") },
                         text = { Text(msg) },
                         confirmButton = {
-                            TextButton(onClick = { updateMsg = null }) { Text("OK") }
+                            TextButton(onClick = { audio.click(); updateMsg = null }) { Text("OK") }
                         }
                     )
                 }
@@ -625,6 +639,7 @@ private fun ArrowMangaApp() {
                             Button(
                                 enabled = downloading < 0,
                                 onClick = {
+                                    audio.click()
                                     if (!Updater.canInstall(context)) {
                                         Updater.openInstallPermissionSettings(context)
                                         updateMsg =
@@ -651,7 +666,7 @@ private fun ArrowMangaApp() {
                         dismissButton = {
                             TextButton(
                                 enabled = downloading < 0,
-                                onClick = { updateInfo = null }
+                                onClick = { audio.click(); updateInfo = null }
                             ) { Text("Later") }
                         }
                     )
@@ -1570,6 +1585,8 @@ private class GameSession(val level: Level) {
     var moves by mutableIntStateOf(0)
     var sliding by mutableStateOf<Map<Int, ExitInfo>>(emptyMap())
     val slideProgress = mutableStateMapOf<Int, Float>()
+    /** Precomputed snake track per sliding arrow (v0.3.7). */
+    val slideTracks = mutableMapOf<Int, SnakeTrack>()
     var blocked by mutableStateOf<Set<Int>>(emptySet())
     var hintIndex by mutableStateOf<Int?>(null)
     var status by mutableStateOf(GameStatus.PLAYING)
@@ -1612,12 +1629,17 @@ private fun GameScreen(
     }
     var restartKey by remember(level.number) { mutableIntStateOf(0) }
     val session = remember(level.number, restartKey) { GameSession(level) }
+    // Level-start SFX: once per level entry — first open, restart,
+    // replay, try-again and next level all change one of these keys;
+    // plain recomposition does not retrigger it.
+    LaunchedEffect(level.number, restartKey) { audio.levelStart() }
     val scope = rememberCoroutineScope()
     val shake = remember(level.number, restartKey) { Animatable(1f) }
 
     BackHandler {
-        if (session.status == GameStatus.PLAYING && !session.paused) session.paused = true
-        else onHome()
+        if (session.status == GameStatus.PLAYING && !session.paused) {
+            audio.pauseResume(); session.paused = true
+        } else onHome()
     }
 
     fun vibrate() {
@@ -1632,6 +1654,7 @@ private fun GameScreen(
         session.remaining = session.remaining - index
         session.sliding = session.sliding - index
         session.slideProgress.remove(index)
+        session.slideTracks.remove(index)
         when {
             session.remaining.isEmpty() -> {
                 if (!session.recorded) {
@@ -1699,30 +1722,32 @@ private fun GameScreen(
         session.sliding = session.sliding + outcome.toMap()
         for ((idx, info) in outcome) {
             session.slideProgress[idx] = 0f
-            // Whole bent arrow travels its exit route (deflector turns
-            // included) and keeps going until the tail is fully past
-            // the board/screen edge; only then is it removed
-            // (finishExit). Locked 2026-12-20: tap must visibly slide
-            // out with animation, never disappear instantly.
-            val travelCells = exitTravelCells(level.arrows[idx].path.size, info.route.size)
-            val duration = (travelCells * 85).coerceIn(600, 1600)
-            // Soft ease-in start, gentle acceleration out (flowing).
-            val slideEasing = CubicBezierEasing(0.45f, 0f, 0.80f, 0.45f)
+            // True snake slide (v0.3.7): precompute the filleted,
+            // arc-length-parameterised track ONCE; the body is a
+            // fixed-length ribbon flowing along it (tail follows the
+            // head's exact path through bends) until the tail clears
+            // the frame; only then is it removed (finishExit).
+            // Locked 2026-12-20: tap must visibly slide out, never
+            // disappear instantly. User 2026-12-22: must flow
+            // "salalala sarp jastae" — constant flow speed after a
+            // gentle 15% ease-in, no whip acceleration.
+            val track = SnakeTrack.forExit(level.arrows[idx], info.route)
+            session.slideTracks[idx] = track
+            val duration = SnakeTiming.durationMs(track.totalTravel)
             // Coin collect: when the head reaches each consumed coin
             // cell on its route, play collect sound + pulse once.
             for (cell in info.consumed) {
                 val routeIdx = info.route.indexOf(cell)
                 if (routeIdx < 0) continue
-                val headCells = routeIdx + 1f
-                // Invert easing so coin sound fires exactly when the
-                // head visually reaches the coin.
-                val targetProgress = (headCells / travelCells).coerceIn(0f, 1f)
-                var lo = 0f; var hi = 1f
-                repeat(24) {
-                    val mid = (lo + hi) / 2f
-                    if (slideEasing.transform(mid) < targetProgress) lo = mid else hi = mid
-                }
-                val contactMs = (duration * (lo + hi) / 2f).toLong()
+                // Spine vertex of this route cell: body vertices
+                // 0..pathSize-1, then route cells follow.
+                val contactTravel = track.travelToVertex(
+                    level.arrows[idx].path.size + routeIdx
+                )
+                val targetProgress =
+                    (contactTravel / track.totalTravel).coerceIn(0f, 1f)
+                val contactMs = (duration *
+                    SnakeTiming.timeFractionForProgress(targetProgress)).toLong()
                 scope.launch {
                     delay(contactMs)
                     if (cell !in session.coinFx) return@launch
@@ -1743,12 +1768,16 @@ private fun GameScreen(
                 }
             }
             scope.launch {
-                val anim = Animatable(0f)
-                anim.animateTo(
-                    1f,
-                    tween(duration, easing = slideEasing)
-                ) {
-                    session.slideProgress[idx] = value
+                // Frame-synced driver: progress is a pure function of
+                // elapsed frame time, so motion is continuous at
+                // 60/120Hz with no discrete steps or easing jerk.
+                val startNanos = withFrameNanos { it }
+                while (true) {
+                    val frameNanos = withFrameNanos { it }
+                    val elapsedMs = (frameNanos - startNanos) / 1_000_000f
+                    val t = (elapsedMs / duration).coerceIn(0f, 1f)
+                    session.slideProgress[idx] = SnakeTiming.progress(t)
+                    if (t >= 1f) break
                 }
                 finishExit(idx)
             }
@@ -1771,7 +1800,7 @@ private fun GameScreen(
                 showNotEnoughCoins = true
             }
             else -> {
-                audio.click()
+                audio.hint()
                 session.hintIndex = target
             }
         }
@@ -1805,13 +1834,13 @@ private fun GameScreen(
         when (session.status) {
             GameStatus.WON -> {
                 audio.pauseMusic(); audio.winner()
-                delay(1700); if (audio.musicOn) audio.startMusic()
+                delay(3400); if (audio.musicOn) audio.startMusic()
             }
             GameStatus.GAME_OVER -> {
                 session.streakLost = store.winStreak
                 store.recordLoss()
                 audio.pauseMusic(); audio.gameOver()
-                delay(1800); if (audio.musicOn) audio.startMusic()
+                delay(1300); if (audio.musicOn) audio.startMusic()
             }
             else -> {}
         }
@@ -1841,8 +1870,9 @@ private fun GameScreen(
             CoinCounter(p, store.coins + if (session.recorded) 0 else session.pendingCoins)
             Spacer(Modifier.width(10.dp))
             IconChip(p, "❚❚") {
-                audio.click()
-                if (session.status == GameStatus.PLAYING) session.paused = true
+                if (session.status == GameStatus.PLAYING) {
+                    audio.pauseResume(); session.paused = true
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -1904,7 +1934,7 @@ private fun GameScreen(
             contentAlignment = Alignment.Center
         ) {
             Board(
-                p = p, level = level, session = session,
+                p = p, level = level, session = session, audio = audio,
                 shakePhase = shake.value,
                 restartKey = restartKey,
                 onTapArrow = ::onTapArrow
@@ -1996,7 +2026,8 @@ private fun GameScreen(
         )
     }
     if (session.paused && session.status == GameStatus.PLAYING) {
-        GameOverlayCard(p, p.primary, onDismiss = { session.paused = false }) {
+        GameOverlayCard(p, p.primary,
+            onDismiss = { audio.pauseResume(); session.paused = false }) {
             Text("⏸ PAUSED", color = p.text, fontSize = 34.sp,
                 fontWeight = FontWeight.Black, fontFamily = GameFont)
             Text("Level ${level.number} • ${session.remaining.size} arrows left • Moves ${session.moves}",
@@ -2006,7 +2037,7 @@ private fun GameScreen(
             AudioControls(p, store, audio)
             Spacer(Modifier.height(16.dp))
             ChunkyButton(p, "▶  RESUME", Color(0xFF22C55E), Modifier.fillMaxWidth()) {
-                audio.click(); session.paused = false
+                audio.pauseResume(); session.paused = false
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2195,17 +2226,9 @@ private fun GameScreen(
 
 // ---------------------------------------------------------------- board canvas
 
-/**
- * Cells an exiting arrow travels: head crosses [routeSize] route cells
- * to outside the grid, then the whole [pathSize]-long body follows, plus
- * 2 spare cells so the tail clears the board/screen edge completely.
- */
-private fun exitTravelCells(pathSize: Int, routeSize: Int): Int =
-    pathSize + routeSize + 2
-
 @Composable
 private fun Board(
-    p: Palette, level: Level, session: GameSession,
+    p: Palette, level: Level, session: GameSession, audio: Audio,
     shakePhase: Float, restartKey: Int,
     onTapArrow: (Int) -> Unit
 ) {
@@ -2270,6 +2293,23 @@ private fun Board(
                 level.gridSize
             )
         }
+    }
+    // Static arrow ribbons precomputed once per level from the same
+    // snake track used for sliding, so the first slide frame matches
+    // the resting shape exactly and the per-frame draw does no path
+    // rebuilding on dense boards (v0.3.7).
+    val staticBodies = remember(level.number) {
+        level.arrows.associate { arrow ->
+            val track = SnakeTrack.forStatic(arrow)
+            arrow.index to (track.bodyPoints(0f) to track.headTangent(0f))
+        }
+    }
+    val maskCells = remember(level.number) {
+        if (level.mask.isEmpty()) {
+            (0 until level.gridSize).flatMap { r ->
+                (0 until level.gridSize).map { c -> Cell(r, c) }
+            }
+        } else level.mask.toList()
     }
     val pulse = rememberInfiniteTransition(label = "hint")
     val pulseAlpha by pulse.animateFloat(
@@ -2360,12 +2400,7 @@ private fun Board(
                     originY + (cell.row + 0.5f) * cellPx
                 )
 
-                // Mask silhouette dots.
-                val maskCells = if (level.mask.isEmpty()) {
-                    (0 until level.gridSize).flatMap { r ->
-                        (0 until level.gridSize).map { c -> Cell(r, c) }
-                    }
-                } else level.mask
+                // Mask silhouette dots (precomputed per level).
                 for (cell in maskCells) {
                     drawCircle(
                         p.primary.copy(alpha = if (p.dark) 0.30f else 0.18f),
@@ -2453,79 +2488,30 @@ private fun Board(
                     )
                 }
 
-                // Arrows (sliding ones last, on top).
+                // Arrows (sliding ones last, on top). Bodies are
+                // fixed-arc-length ribbons on precomputed snake
+                // tracks (v0.3.7): static ribbons are cached per
+                // level, sliding ribbons sample their track — no
+                // per-frame spine rebuilding.
+                fun toPx(v: ZoomMath.Vec) = Offset(
+                    originX + v.x * cellPx, originY + v.y * cellPx
+                )
                 val ordered = session.remaining.sortedBy { if (it in session.sliding) 1 else 0 }
                 for (idx in ordered) {
                     val arrow = level.arrows[idx]
-                    val info = session.sliding[idx]
+                    val track = session.slideTracks[idx]
                     val positions: List<Offset>
                     val headVec: Offset
-                    if (info == null) {
-                        positions = arrow.path.map { centerOf(it) }
-                        headVec = Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
+                    if (track == null) {
+                        val (body, tangent) = staticBodies.getValue(idx)
+                        positions = body.map { toPx(it) }
+                        headVec = Offset(tangent.x, tangent.y)
                     } else {
                         val progress = session.slideProgress[idx] ?: 0f
-                        val spine = arrow.path.reversed() + info.route
-                        val travel = progress *
-                            exitTravelCells(arrow.path.size, info.route.size)
-                        // Smooth flowing body (2026-12-22): arc-length
-                        // parameterised motion over a corner-filleted
-                        // spine, sampled every 0.2 cell, so the arrow
-                        // flows around bends like a rope — no angular
-                        // per-cell stepping. Extrapolated end points
-                        // let the whole arrow leave the board.
-                        val raw = spine.map { centerOf(it) }
-                        val ext = listOf(raw.first() + (raw.first() - raw[1]) * 2f) +
-                            raw + listOf(raw.last() + (raw.last() - raw[raw.size - 2]) * 4f)
-                        val smooth = mutableListOf(ext.first())
-                        for (i in 1 until ext.size - 1) {
-                            val prev = ext[i - 1]; val corner = ext[i]; val next = ext[i + 1]
-                            val dPrev = hypot(corner.x - prev.x, corner.y - prev.y)
-                            val dNext = hypot(next.x - corner.x, next.y - corner.y)
-                            val trim = minOf(dPrev, dNext) * 0.45f
-                            if (trim < 0.01f) { smooth.add(corner); continue }
-                            val a = corner - (corner - prev) / dPrev * trim
-                            val b = corner + (next - corner) / dNext * trim
-                            smooth.add(a)
-                            for (step in 1..7) {
-                                val t = step / 8f
-                                val u = 1f - t
-                                smooth.add(
-                                    a * (u * u) + corner * (2f * u * t) + b * (t * t)
-                                )
-                            }
-                            smooth.add(b)
-                        }
-                        smooth.add(ext.last())
-                        val cum = FloatArray(smooth.size)
-                        for (i in 1 until smooth.size) {
-                            cum[i] = cum[i - 1] + hypot(
-                                smooth[i].x - smooth[i - 1].x,
-                                smooth[i].y - smooth[i - 1].y
-                            )
-                        }
-                        // Arc position: ext starts 2 cells before spine[0].
-                        fun pointAtArc(cells: Float): Offset {
-                            val target = ((cells + 2f) * cellPx).coerceIn(0f, cum.last())
-                            var i = 1
-                            while (i < cum.size - 1 && cum[i] < target) i++
-                            val seg = cum[i] - cum[i - 1]
-                            val f = if (seg > 0.01f) (target - cum[i - 1]) / seg else 0f
-                            return smooth[i - 1] + (smooth[i] - smooth[i - 1]) * f
-                        }
-                        val headCoord = (arrow.path.size - 1) + travel
-                        val tailCoord = travel
-                        val sampleCount =
-                            maxOf(2, ((headCoord - tailCoord) / 0.2f).toInt() + 1)
-                        positions = (0 until sampleCount).map { k ->
-                            pointAtArc(headCoord - k * 0.2f)
-                        }
-                        val ahead = pointAtArc(headCoord + 0.35f)
-                        val behind = pointAtArc(headCoord - 0.35f)
-                        val delta = ahead - behind
-                        val len = hypot(delta.x, delta.y)
-                        headVec = if (len > 0.01f) delta / len
-                        else Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
+                        val travel = progress * track.totalTravel
+                        positions = track.bodyPoints(travel).map { toPx(it) }
+                        val tangent = track.headTangent(travel)
+                        headVec = Offset(tangent.x, tangent.y)
                     }
 
                     val isBlocked = idx in session.blocked
@@ -2558,7 +2544,7 @@ private fun Board(
                     Modifier.align(Alignment.TopEnd).padding(10.dp)
                         .background(p.surface, RoundedCornerShape(50))
                         .border(2.dp, p.text, RoundedCornerShape(50))
-                        .clickable { snapToNormal() }
+                        .clickable { audio.click(); snapToNormal() }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -2583,26 +2569,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     pts: List<Offset>, headVec: Offset, cellPx: Float, color: Color, widthScale: Float
 ) {
     if (pts.isEmpty()) return
-    // Rounded corner fillets (quadratic bezier) so bends look soft,
-    // not angular/triangular. [pts] is head-first; draw tail to head.
-    val ordered = pts.reversed()
+    // [pts] is already a densely sampled, corner-filleted ribbon
+    // from SnakeTrack (v0.3.7) — draw it as-is. Re-filleting sampled
+    // points here (the old code) double-smoothed bends into a wobble.
     val body = Path().apply {
-        moveTo(ordered.first().x, ordered.first().y)
-        for (i in 1 until ordered.size - 1) {
-            val prev = ordered[i - 1]; val corner = ordered[i]; val next = ordered[i + 1]
-            val dPrev = hypot(corner.x - prev.x, corner.y - prev.y)
-            val dNext = hypot(next.x - corner.x, next.y - corner.y)
-            val trim = minOf(minOf(dPrev, dNext) * 0.45f, cellPx * 0.45f)
-            if (trim < 0.01f) {
-                lineTo(corner.x, corner.y)
-            } else {
-                val a = corner - (corner - prev) / dPrev * trim
-                val b = corner + (next - corner) / dNext * trim
-                lineTo(a.x, a.y)
-                quadraticBezierTo(corner.x, corner.y, b.x, b.y)
-            }
-        }
-        lineTo(ordered.last().x, ordered.last().y)
+        moveTo(pts.last().x, pts.last().y)
+        for (i in pts.size - 2 downTo 0) lineTo(pts[i].x, pts[i].y)
     }
     drawPath(
         body, color,

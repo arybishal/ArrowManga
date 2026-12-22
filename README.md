@@ -80,10 +80,8 @@ uninstall-free.
   f08c47fec0942fa0`.
 - New ad units can take up to ~1 hour to start serving.
 - Music: Dosi & Aisake - Cruising [NCS Release]
-- Winner jingle: "jingles_STEEL07" from Kenney's 85 Short Music
-  Jingles (CC0 1.0), https://opengameart.org/content/85-short-music-jingles
-  (also https://kenney.nl/assets/music-jingles), loudness-normalized.
-- Game-over sad tone: synthesized in-house (no third-party clip).
+- Sound effects (v0.3.7): owner-supplied clips for valid/invalid
+  arrow touch, coin touch, level complete, game over, button click,
+  hint, pause/resume and level start.
 - Winning streak: +1 per first-completion win, reset on Game Over;
   shown on the home screen (best streak kept).
-- Wrong + coin-collect sounds: freesound_community via Freesound
