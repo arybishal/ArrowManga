@@ -111,23 +111,54 @@ object ZoomMath {
         return View(centerCol - cols / 2f, centerRow - rows / 2f, cols, rows)
     }
 
-    /** Cell size in px for a frame [frameW] px wide showing [view]. */
-    fun cellPx(frameW: Float, view: View): Float = frameW / view.totalCols
+    /**
+     * Tap hit radius in cells (distance to the drawn polyline).
+     * v0.3.5: 0.5 was too tight on dense boards — taps between the
+     * thin lines registered nothing and the game felt unplayable
+     * (user video, Level 16: repeated taps, Moves stayed 0).
+     * Nearest arrow within this radius wins.
+     */
+    const val HIT_RADIUS_CELLS = 0.75f
 
-    /** Px x-coordinate of cell column 0's left edge. */
-    fun originXPx(frameW: Float, view: View): Float =
-        (INSET_CELLS - view.minCol) * cellPx(frameW, view)
+    /**
+     * Frame size (w,h) fitting [availW]x[availH] at the view aspect.
+     * Never exceeds the available box on either axis.
+     */
+    fun frameSize(availW: Float, availH: Float, view: View): Vec {
+        val w = min(availW, availH * view.aspect)
+        return Vec(w, w / view.aspect)
+    }
 
-    /** Px y-coordinate of cell row 0's top edge. */
-    fun originYPx(frameW: Float, view: View): Float =
-        (INSET_CELLS - view.minRow) * cellPx(frameW, view)
+    /**
+     * Cell size in px for a [frameW]x[frameH] frame showing [view]:
+     * the SMALLER of the width/height fits, so the whole view —
+     * every arrow and coin — always fits inside the frame at 1x,
+     * even if the frame aspect and view aspect disagree (v0.3.5:
+     * width-only cell sizing overflowed the frame whenever they did).
+     */
+    fun cellPx(frameW: Float, frameH: Float, view: View): Float =
+        min(frameW / view.totalCols, frameH / view.totalRows)
+
+    /** Px x-coordinate of cell column 0's left edge (view centered). */
+    fun originXPx(frameW: Float, frameH: Float, view: View): Float {
+        val cell = cellPx(frameW, frameH, view)
+        val left = (frameW - view.totalCols * cell) / 2f
+        return left + (INSET_CELLS - view.minCol) * cell
+    }
+
+    /** Px y-coordinate of cell row 0's top edge (view centered). */
+    fun originYPx(frameW: Float, frameH: Float, view: View): Float {
+        val cell = cellPx(frameW, frameH, view)
+        val top = (frameH - view.totalRows * cell) / 2f
+        return top + (INSET_CELLS - view.minRow) * cell
+    }
 
     /** Board px -> fractional cell coordinates (col, row). */
-    fun boardToCell(point: Vec, frameW: Float, view: View): Vec {
-        val cell = cellPx(frameW, view)
+    fun boardToCell(point: Vec, frameW: Float, frameH: Float, view: View): Vec {
+        val cell = cellPx(frameW, frameH, view)
         return Vec(
-            (point.x - originXPx(frameW, view)) / cell,
-            (point.y - originYPx(frameW, view)) / cell
+            (point.x - originXPx(frameW, frameH, view)) / cell,
+            (point.y - originYPx(frameW, frameH, view)) / cell
         )
     }
 

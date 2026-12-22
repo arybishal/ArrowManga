@@ -101,8 +101,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -1854,7 +1854,7 @@ private fun Board(
     val view = remember(level.number) {
         val cells = level.mask + level.arrows.flatMap { it.path } +
             level.orphanDots.map { it.cell }
-        if (cells.isEmpty()) {
+        if (cells.isEmpty() || level.mask.isEmpty()) {
             ZoomMath.viewFor(0, level.gridSize - 1, 0, level.gridSize - 1, level.gridSize)
         } else {
             ZoomMath.viewFor(
@@ -1876,8 +1876,9 @@ private fun Board(
         // width (or height when that binds) — no tall empty bands, and
         // strictly clipped so zoomed arrows/coins never spill over
         // HUD or buttons.
-        val frameW = minOf(maxWidth, maxHeight * view.aspect)
-        val frameH = frameW / view.aspect
+        val frame = ZoomMath.frameSize(maxWidth.value, maxHeight.value, view)
+        val frameW = frame.x.dp
+        val frameH = frame.y.dp
         Box(
             Modifier.size(frameW, frameH).align(Alignment.Center)
                 .clip(RoundedCornerShape(12.dp))
@@ -1900,7 +1901,7 @@ private fun Board(
                             size.width.toFloat(), size.height.toFloat()
                         )
                         val frac = ZoomMath.boardToCell(
-                            point, size.width.toFloat(), view
+                            point, size.width.toFloat(), size.height.toFloat(), view
                         )
                         // v0.3.4 hit-test: distance to the arrow's drawn
                         // polyline (segments between cell centers), so
@@ -1909,7 +1910,7 @@ private fun Board(
                         // picking: tapping one being exited must not
                         // select (and penalize) a neighbor behind it.
                         var best: Int? = null
-                        var bestDist = 0.5f
+                        var bestDist = ZoomMath.HIT_RADIUS_CELLS
                         for (idx in session.remaining) {
                             val path = level.arrows[idx].path
                             for (i in path.indices) {
@@ -1930,17 +1931,23 @@ private fun Board(
                     }
                 }
         ) {
-            Canvas(
-                Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale; scaleY = scale
-                    translationX = offset.x; translationY = offset.y
-                }
-            ) {
+            Canvas(Modifier.fillMaxSize()) {
+                // v0.3.5: zoom/pan applied INSIDE the canvas with the
+                // clip rect set in frame coordinates FIRST, so board
+                // content can never draw outside the frame border at
+                // any zoom (the old graphicsLayer transform could
+                // spill past the parent clip). Sliding arrows clip
+                // at the frame edge.
+                withTransform({
+                    clipRect(0f, 0f, size.width, size.height)
+                    translate(offset.x, offset.y)
+                    scale(scale, scale, Offset(size.width / 2f, size.height / 2f))
+                }) {
                 // Content view + inset so edge coins/arrows fit fully
                 // inside the frame.
-                val cellPx = ZoomMath.cellPx(size.width, view)
-                val originX = ZoomMath.originXPx(size.width, view)
-                val originY = ZoomMath.originYPx(size.width, view)
+                val cellPx = ZoomMath.cellPx(size.width, size.height, view)
+                val originX = ZoomMath.originXPx(size.width, size.height, view)
+                val originY = ZoomMath.originYPx(size.width, size.height, view)
                 fun centerOf(cell: Cell) = Offset(
                     originX + (cell.col + 0.5f) * cellPx,
                     originY + (cell.row + 0.5f) * cellPx
@@ -2132,6 +2139,7 @@ private fun Board(
                     }
                     drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
                 }
+                } // withTransform (frame clip + zoom/pan)
             }
             // Frame border always on top of clipped board content.
             Box(
