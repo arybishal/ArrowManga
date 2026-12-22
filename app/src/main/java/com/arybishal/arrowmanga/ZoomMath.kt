@@ -1,82 +1,148 @@
 package com.arybishal.arrowmanga
 
-import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Pure board zoom/pan geometry (unit-tested).
+ * Pure board zoom/pan/view geometry (unit-tested).
  *
- * Screen mapping of a board point p (board is square, [boardPx] px):
+ * The board frame is a rectangle sized to the level's content bounding
+ * box (v0.3.4: previously a square min(w,h) board inside a tall frame,
+ * so God/Boss silhouettes that span only part of the grid rendered
+ * small with big empty bands). Screen mapping of a board point p:
  *   screen = center + offset + scale * (p - center)
  * Offset is clamped so the scaled board always covers the frame:
- * |offset| <= (scale - 1) * boardPx / 2 on each axis. At scale 1 the
+ * |offset| <= (scale - 1) * frame / 2 on each axis. At scale 1 the
  * offset is therefore always zero — the board can never be dragged
- * away or shifted at normal zoom (v0.3.2 bug fix).
+ * away or shifted at normal zoom.
  */
 object ZoomMath {
     const val MIN_SCALE = 1f
     const val MAX_SCALE = 3f
 
+    /** Pinching out below this scale snaps back to exactly 1x. */
+    const val SNAP_THRESHOLD = 1.08f
+
+    /** "Reset zoom" button shows only above this scale. */
+    const val ZOOMED_THRESHOLD = 1.05f
+
     /** Board drawing inset, in cells, so edge coins fit inside frame. */
     const val INSET_CELLS = 0.38f
+
+    /**
+     * Minimum view span in cells: small/tutorial boards keep some
+     * breathing room instead of ballooning to fill the frame.
+     */
+    const val MIN_VIEW_SPAN = 12f
 
     data class Vec(val x: Float, val y: Float)
 
     fun clampScale(scale: Float): Float = scale.coerceIn(MIN_SCALE, MAX_SCALE)
 
-    fun maxOffset(scale: Float, boardPx: Float): Float =
-        ((clampScale(scale) - 1f) * boardPx / 2f).coerceAtLeast(0f)
+    /** Scale after a pinch ends / pinches out near 1x: exactly 1. */
+    fun settledScale(scale: Float): Float =
+        if (scale < SNAP_THRESHOLD) 1f else clampScale(scale)
 
-    fun clampOffset(scale: Float, boardPx: Float, offset: Vec): Vec {
-        val m = maxOffset(scale, boardPx)
-        return Vec(offset.x.coerceIn(-m, m), offset.y.coerceIn(-m, m))
+    fun isZoomed(scale: Float): Boolean = scale > ZOOMED_THRESHOLD
+
+    fun clampOffset(scale: Float, boardW: Float, boardH: Float, offset: Vec): Vec {
+        val s = clampScale(scale)
+        val mx = ((s - 1f) * boardW / 2f).coerceAtLeast(0f)
+        val my = ((s - 1f) * boardH / 2f).coerceAtLeast(0f)
+        return Vec(offset.x.coerceIn(-mx, mx), offset.y.coerceIn(-my, my))
     }
 
     /**
      * New offset after pinch zooming by [zoomChange] around [centroid]
-     * (board-local px) plus [pan] px, keeping the board point under the
+     * (frame-local px) plus [pan] px, keeping the board point under the
      * fingers stationary, then clamped. Returns (newScale, newOffset).
      */
     fun applyTransform(
-        scale: Float, offset: Vec, boardPx: Float,
+        scale: Float, offset: Vec, boardW: Float, boardH: Float,
         centroid: Vec, pan: Vec, zoomChange: Float
     ): Pair<Float, Vec> {
         val newScale = clampScale(scale * zoomChange)
         val ratio = if (scale == 0f) 1f else newScale / scale
-        val center = boardPx / 2f
-        val cx = centroid.x - center
-        val cy = centroid.y - center
+        val cx = centroid.x - boardW / 2f
+        val cy = centroid.y - boardH / 2f
         val raw = Vec(
             cx + pan.x - ratio * (cx - offset.x),
             cy + pan.y - ratio * (cy - offset.y)
         )
-        return newScale to clampOffset(newScale, boardPx, raw)
+        return newScale to clampOffset(newScale, boardW, boardH, raw)
     }
 
     /** Inverse of the screen mapping: tap px -> board px. */
     fun screenToBoard(
-        tap: Vec, scale: Float, offset: Vec, boardPx: Float
+        tap: Vec, scale: Float, offset: Vec, boardW: Float, boardH: Float
     ): Vec {
-        val center = boardPx / 2f
         val s = clampScale(scale)
         return Vec(
-            center + (tap.x - center - offset.x) / s,
-            center + (tap.y - center - offset.y) / s
+            boardW / 2f + (tap.x - boardW / 2f - offset.x) / s,
+            boardH / 2f + (tap.y - boardH / 2f - offset.y) / s
         )
     }
 
-    /** Cell size with inset padding on every side. */
-    fun cellPx(boardPx: Float, gridSize: Int): Float =
-        boardPx / (gridSize + 2f * INSET_CELLS)
-
-    fun originPx(boardPx: Float, gridSize: Int): Float =
-        INSET_CELLS * cellPx(boardPx, gridSize)
-
-    /** Board px -> fractional cell coordinates (col, row). */
-    fun boardToCell(point: Vec, boardPx: Float, gridSize: Int): Vec {
-        val cell = cellPx(boardPx, gridSize)
-        val origin = originPx(boardPx, gridSize)
-        return Vec((point.x - origin) / cell, (point.y - origin) / cell)
+    /**
+     * Visible cell window: [minCol]/[minRow] are the (fractional) cell
+     * coordinates at the frame's inner edge before the coin inset,
+     * [cols]/[rows] the span in cells. Frame aspect = totalCols/totalRows.
+     */
+    data class View(val minCol: Float, val minRow: Float, val cols: Float, val rows: Float) {
+        val totalCols: Float get() = cols + 2f * INSET_CELLS
+        val totalRows: Float get() = rows + 2f * INSET_CELLS
+        val aspect: Float get() = totalCols / totalRows
     }
 
-    fun isZoomed(scale: Float): Boolean = abs(scale - 1f) > 0.001f
+    /**
+     * View framing the content bounding box (inclusive cell bounds),
+     * expanded to at least [MIN_VIEW_SPAN] cells (or the whole grid
+     * when the grid is smaller) and centered on the content.
+     */
+    fun viewFor(
+        minCol: Int, maxCol: Int, minRow: Int, maxRow: Int, gridSize: Int
+    ): View {
+        val minSpan = min(MIN_VIEW_SPAN, gridSize.toFloat())
+        val cols = max((maxCol - minCol + 1).toFloat(), minSpan)
+        val rows = max((maxRow - minRow + 1).toFloat(), minSpan)
+        val centerCol = (minCol + maxCol + 1) / 2f
+        val centerRow = (minRow + maxRow + 1) / 2f
+        return View(centerCol - cols / 2f, centerRow - rows / 2f, cols, rows)
+    }
+
+    /** Cell size in px for a frame [frameW] px wide showing [view]. */
+    fun cellPx(frameW: Float, view: View): Float = frameW / view.totalCols
+
+    /** Px x-coordinate of cell column 0's left edge. */
+    fun originXPx(frameW: Float, view: View): Float =
+        (INSET_CELLS - view.minCol) * cellPx(frameW, view)
+
+    /** Px y-coordinate of cell row 0's top edge. */
+    fun originYPx(frameW: Float, view: View): Float =
+        (INSET_CELLS - view.minRow) * cellPx(frameW, view)
+
+    /** Board px -> fractional cell coordinates (col, row). */
+    fun boardToCell(point: Vec, frameW: Float, view: View): Vec {
+        val cell = cellPx(frameW, view)
+        return Vec(
+            (point.x - originXPx(frameW, view)) / cell,
+            (point.y - originYPx(frameW, view)) / cell
+        )
+    }
+
+    /**
+     * Distance from point [p] to segment [a]-[b], in cell units.
+     * Tap hit-testing measures distance to the arrow's drawn polyline
+     * (not just cell centers) so the arrow the player actually touches
+     * is the one selected on dense boards (v0.3.4).
+     */
+    fun distanceToSegment(p: Vec, a: Vec, b: Vec): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 <= 0f) 0f else
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).coerceIn(0f, 1f)
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+    }
 }

@@ -164,27 +164,90 @@ class LevelsTest {
         assertTrue(GameLogic.exitInfo(level, setOf(0), loopDots, 0).blocked)
     }
 
-    @Test fun colorPairExitsTogetherOnlyWhenBothClear() {
-        // Pair members face each other: each path crosses the partner,
-        // which is ignored, so together they can exit.
+    @Test fun formerColorPairExitsOneArrowAtATime() {
+        // v0.3.4: legacy color-pair data no longer couples arrows.
+        // Tapping one exits only it; a blocked former partner does not
+        // make a clear arrow "invalid".
         val pair = synthetic(
             arrows = listOf(
-                arrow(0, Dir.RIGHT, 1 to 1, 1 to 0, mechanic = 1, group = 3),
-                arrow(1, Dir.LEFT, 1 to 3, 1 to 4, mechanic = 1, group = 3)
+                arrow(0, Dir.UP, 1 to 1, 2 to 1, mechanic = 1, group = 3),
+                arrow(1, Dir.LEFT, 1 to 3, 1 to 4, mechanic = 1, group = 3),
+                // Blocks arrow 1's exit, not arrow 0's.
+                arrow(2, Dir.DOWN, 1 to 2, 0 to 2)
             )
         )
-        val outcome = GameLogic.tapOutcome(pair, setOf(0, 1), emptyMap(), 0)
+        val outcome = GameLogic.tapOutcome(pair, setOf(0, 1, 2), emptyMap(), 0)
         assertNotNull(outcome)
-        assertEquals(setOf(0, 1), outcome!!.map { it.first }.toSet())
-        assertEquals(1, GameLogic.partnerOf(pair, setOf(0, 1), 0))
+        assertEquals(listOf(0), outcome!!.map { it.first })
+        assertTrue(GameLogic.isBlocked(pair, setOf(0, 1, 2), emptyMap(), 1))
+    }
 
-        // A third arrow blocks one member: the whole pair is blocked.
-        val blockedPair = synthetic(
-            arrows = pair.arrows + arrow(2, Dir.DOWN, 3 to 3, 3 to 4).copy(index = 2)
-                .let { it.copy(path = listOf(Cell(1, 2), Cell(0, 2))) }
+    @Test fun all500LevelsSolvableOneArrowAtATime() {
+        // Greedy solver under the v0.3.4 one-tap-one-arrow rule: every
+        // level must clear under at least one move-ordering strategy
+        // (fewest/most deflector coins consumed, lowest/highest index).
+        val strategies: List<Comparator<Pair<Int, ExitInfo>>> = listOf(
+            compareBy({ it.second.consumed.size }, { it.first }),
+            compareBy({ -it.second.consumed.size }, { it.first }),
+            compareBy { it.first },
+            compareBy { -it.first }
         )
-        assertNull(GameLogic.tapOutcome(blockedPair, setOf(0, 1, 2), emptyMap(), 0))
-        assertTrue(GameLogic.isBlocked(blockedPair, setOf(0, 1, 2), emptyMap(), 1))
+        for (level in decoder().decodeAll()) {
+            val cleared = strategies.any { strategy ->
+                var remaining = level.arrows.indices.toSet()
+                var dots = level.orphanDots.associateBy { it.cell }
+                while (remaining.isNotEmpty()) {
+                    val move = remaining
+                        .mapNotNull { i ->
+                            GameLogic.tapOutcome(level, remaining, dots, i)
+                                ?.let { i to it[0].second }
+                        }
+                        .minWithOrNull(strategy)
+                        ?: break
+                    remaining = remaining - move.first
+                    dots = dots - move.second.consumed
+                }
+                remaining.isEmpty()
+            }
+            assertTrue("level ${level.number} not solvable one-at-a-time", cleared)
+        }
+    }
+
+    @Test fun tapValidationMatchesBoard() {
+        // Clear path: accepted, exactly the tapped arrow exits.
+        val clear = synthetic(
+            arrows = listOf(
+                arrow(0, Dir.RIGHT, 2 to 1, 2 to 0),
+                arrow(1, Dir.UP, 4 to 4, 4 to 3)
+            )
+        )
+        val outcome = GameLogic.tapOutcome(clear, setOf(0, 1), emptyMap(), 0)
+        assertNotNull(outcome)
+        assertEquals(listOf(0), outcome!!.map { it.first })
+
+        // Blocked path: rejected.
+        val blocked = synthetic(
+            arrows = listOf(
+                arrow(0, Dir.RIGHT, 2 to 1, 2 to 0),
+                arrow(1, Dir.UP, 2 to 3, 3 to 3)
+            )
+        )
+        assertNull(GameLogic.tapOutcome(blocked, setOf(0, 1), emptyMap(), 0))
+
+        // Deflector coin turns the exit around the blocker: accepted,
+        // and the coin cell is consumed.
+        val dots = mapOf(Cell(2, 2) to OrphanDot(Cell(2, 2), 0)) // up
+        val deflected = GameLogic.tapOutcome(blocked, setOf(0, 1), dots, 0)
+        assertNotNull(deflected)
+        assertEquals(setOf(Cell(2, 2)), deflected!![0].second.consumed)
+
+        // An arrow already sliding out must not block the next tap:
+        // arrow 1 sits in arrow 0's path but is exiting, so 0 is clear.
+        val duringExit = GameLogic.tapOutcome(
+            blocked, setOf(0, 1), emptyMap(), 0, sliding = setOf(1)
+        )
+        assertNotNull(duringExit)
+        assertEquals(listOf(0), duringExit!!.map { it.first })
     }
 
     @Test fun deadlockDetection() {

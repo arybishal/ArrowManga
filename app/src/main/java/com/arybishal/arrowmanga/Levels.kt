@@ -33,9 +33,12 @@ enum class LevelType(val label: String) {
  * arrowhead and the arrow exits from the head towards [dir];
  * path.last() is the tail. Consecutive cells are orthogonally adjacent.
  *
- * [mechanic] 0 = standard, 1 = color-lock pair: two arrows sharing a
- * [colorGroup] exit together, and only when both exit paths are clear
- * (each one ignores its partner while checking).
+ * [mechanic]/[colorGroup] are legacy fields from the ported level
+ * data (color-lock pairs). Since v0.3.4 they no longer affect
+ * gameplay: one tap exits exactly the tapped arrow (user feedback —
+ * pair-exit read as a bug, and a clear arrow was rejected when its
+ * unseen partner was blocked). All 500 levels verified solvable
+ * one-arrow-at-a-time (see LevelsTest).
  */
 data class ArrowModel(
     val index: Int,
@@ -277,18 +280,10 @@ object GameLogic {
         return ExitInfo(blocked = false, consumed = consumed, route = route)
     }
 
-    /** The other remaining arrow sharing [arrowIndex]'s color group, if exactly one. */
-    fun partnerOf(level: Level, remaining: Set<Int>, arrowIndex: Int): Int? {
-        val group = level.arrows[arrowIndex].colorGroup ?: return null
-        val members = remaining.filter { level.arrows[it].colorGroup == group }
-        return if (members.size == 2) members.first { it != arrowIndex } else null
-    }
-
     /**
-     * What happens when [arrowIndex] is tapped: the list of arrows that
-     * exit together (itself, plus its color partner when paired) with
-     * their exit routes, or null when the tap is blocked. A pair exits
-     * only if both paths are clear, each ignoring the other.
+     * What happens when [arrowIndex] is tapped: exactly that arrow
+     * exits with its route, or null when its own path is blocked.
+     * Single source of truth for tap validation, hints and deadlock.
      */
     fun tapOutcome(
         level: Level,
@@ -297,15 +292,8 @@ object GameLogic {
         arrowIndex: Int,
         sliding: Set<Int> = emptySet()
     ): List<Pair<Int, ExitInfo>>? {
-        val partner = partnerOf(level, remaining, arrowIndex)
-        if (partner == null) {
-            val info = exitInfo(level, remaining, dots, arrowIndex, sliding = sliding)
-            return if (info.blocked) null else listOf(arrowIndex to info)
-        }
-        val mine = exitInfo(level, remaining, dots, arrowIndex, ignoreIndex = partner, sliding = sliding)
-        val theirs = exitInfo(level, remaining, dots, partner, ignoreIndex = arrowIndex, sliding = sliding)
-        return if (mine.blocked || theirs.blocked) null
-        else listOf(arrowIndex to mine, partner to theirs)
+        val info = exitInfo(level, remaining, dots, arrowIndex, sliding = sliding)
+        return if (info.blocked) null else listOf(arrowIndex to info)
     }
 
     fun isBlocked(
@@ -316,7 +304,7 @@ object GameLogic {
         sliding: Set<Int> = emptySet()
     ): Boolean = tapOutcome(level, remaining, dots, arrowIndex, sliding) == null
 
-    /** First arrow (or pair member) that can exit now — used for hints. */
+    /** First arrow that can exit now — used for hints. */
     fun hint(
         level: Level,
         remaining: Set<Int>,
@@ -326,7 +314,7 @@ object GameLogic {
         it !in sliding && tapOutcome(level, remaining, dots, it, sliding) != null
     }
 
-    /** True when arrows remain but none of them (or their pairs) can exit. */
+    /** True when arrows remain but none of them can exit. */
     fun isDeadlocked(
         level: Level,
         remaining: Set<Int>,

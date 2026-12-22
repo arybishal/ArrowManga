@@ -166,21 +166,6 @@ private fun palette(dark: Boolean) = if (dark) Palette(
     heartEmpty = Color(0xFFCBD5E1)
 )
 
-/** 12 maximally distinct color-pair colors (light / dark variants). */
-private val GroupColorsLight = listOf(
-    0xFFE50914, 0xFF0055FF, 0xFF00A859, 0xFF8E24AA, 0xFFFF6D00, 0xFF00B4D8,
-    0xFFFF2A8D, 0xFFFFA000, 0xFF558B2F, 0xFF00897B, 0xFF3D5AFE, 0xFFC2185B
-).map { Color(it) }
-private val GroupColorsDark = listOf(
-    0xFFFF2A4B, 0xFF2979FF, 0xFF00E676, 0xFFD500F9, 0xFFFF8B00, 0xFF00E5FF,
-    0xFFFF52A1, 0xFFFFD600, 0xFFAEEA00, 0xFF1DE9B6, 0xFF7575FF, 0xFFFF4081
-).map { Color(it) }
-
-private fun groupColor(p: Palette, group: Int): Color {
-    val list = if (p.dark) GroupColorsDark else GroupColorsLight
-    return list[((group % list.size) + list.size) % list.size]
-}
-
 private val BlockedRed = Color(0xFFE50914)
 private val CoinGold = Color(0xFFF1C40F)
 
@@ -1307,9 +1292,8 @@ private fun GameScreen(
             sliding = session.sliding.keys
         )
         if (outcome == null) {
-            // Blocked: shake red, lose one life (a blocked pair loses just one).
-            val partner = GameLogic.partnerOf(level, session.remaining, index)
-            session.blocked = setOfNotNull(index, partner)
+            // Blocked: shake red, lose one life. Only the tapped arrow.
+            session.blocked = setOf(index)
             session.lives--
             session.livesLost++
             audio.daaang()
@@ -1330,7 +1314,7 @@ private fun GameScreen(
             }
             return
         }
-        // Clear: consume deflector coin-dots and slide out (pair together).
+        // Clear: consume deflector coin-dots and slide out (one arrow).
         // Logic consumes immediately (unchanged mechanics); visuals keep
         // the coin until the arrow head reaches it, then collect FX.
         audio.swoosh()
@@ -1472,9 +1456,11 @@ private fun GameScreen(
                     color = p.text, fontSize = 19.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
+                // v0.3.4: level name duplicated the title ("Level 17 • God"
+                // + "God 17 • Legend • 67 arrows left") and ran under the
+                // coin pill, truncating. Short subtitle always fits.
                 Text(
-                    "${level.name} • ${level.difficultyLabel} • " +
-                        "${session.remaining.size} arrows left",
+                    "${level.difficultyLabel} • ${session.remaining.size} arrows left",
                     color = p.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
@@ -1818,21 +1804,65 @@ private fun Board(
 ) {
     var scale by remember(level.number, restartKey) { mutableFloatStateOf(1f) }
     var offset by remember(level.number, restartKey) { mutableStateOf(Offset.Zero) }
-    var boardPx by remember(level.number, restartKey) { mutableFloatStateOf(0f) }
-    // v0.3.2 zoom fix: focal-point pinch, pan clamped to board edges,
-    // offset forced to zero at 1x so taps/drags can never shift board.
+    var boardW by remember(level.number, restartKey) { mutableFloatStateOf(0f) }
+    var boardH by remember(level.number, restartKey) { mutableFloatStateOf(0f) }
+    val boardScope = rememberCoroutineScope()
+    var snapJob by remember(level.number, restartKey) {
+        mutableStateOf<kotlinx.coroutines.Job?>(null)
+    }
+    // Animated snap back to exactly 1x / zero offset (v0.3.4: pinch-out
+    // used to stop at e.g. 1.03x, leaving the board slightly zoomed and
+    // the Reset zoom button stuck on screen).
+    fun snapToNormal() {
+        if (snapJob?.isActive == true) return
+        val fromScale = scale
+        val fromOffset = offset
+        snapJob = boardScope.launch {
+            val anim = Animatable(0f)
+            anim.animateTo(1f, tween(180)) {
+                scale = fromScale + (1f - fromScale) * value
+                offset = fromOffset * (1f - value)
+            }
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+    // Focal-point pinch, pan clamped to board edges, offset forced to
+    // zero at 1x so taps/drags can never shift the board.
     fun applyGesture(centroid: Offset, pan: Offset, zoom: Float) {
-        if (boardPx <= 0f) return
+        if (boardW <= 0f || boardH <= 0f) return
+        if (zoom > 1f) snapJob?.cancel() // pinching back in wins
+        if (snapJob?.isActive == true) return // snap animation owns scale
         // At 1x, a one-finger drag must not pan (it ate arrow taps and
         // shifted the board in the user video); only pinch zoom starts.
         val effectivePan = if (scale > 1.001f || zoom != 1f) pan else Offset.Zero
         val (newScale, newOffset) = ZoomMath.applyTransform(
-            scale, ZoomMath.Vec(offset.x, offset.y), boardPx,
+            scale, ZoomMath.Vec(offset.x, offset.y), boardW, boardH,
             ZoomMath.Vec(centroid.x, centroid.y),
             ZoomMath.Vec(effectivePan.x, effectivePan.y), zoom
         )
         scale = newScale
         offset = Offset(newOffset.x, newOffset.y)
+        // Pinching out near 1x: settle exactly at 1x.
+        if (zoom < 1f && ZoomMath.settledScale(newScale) == 1f && newScale > 1f) {
+            snapToNormal()
+        }
+    }
+    // v0.3.4 board sizing: frame the level's content bounding box
+    // (mask + arrows + coin dots) instead of the whole grid, so
+    // God/Boss silhouettes fill the frame width with no empty bands.
+    val view = remember(level.number) {
+        val cells = level.mask + level.arrows.flatMap { it.path } +
+            level.orphanDots.map { it.cell }
+        if (cells.isEmpty()) {
+            ZoomMath.viewFor(0, level.gridSize - 1, 0, level.gridSize - 1, level.gridSize)
+        } else {
+            ZoomMath.viewFor(
+                cells.minOf { it.col }, cells.maxOf { it.col },
+                cells.minOf { it.row }, cells.maxOf { it.row },
+                level.gridSize
+            )
+        }
     }
     val pulse = rememberInfiniteTransition(label = "hint")
     val pulseAlpha by pulse.animateFloat(
@@ -1840,22 +1870,23 @@ private fun Board(
         animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
         label = "hintAlpha"
     )
-    val hintPartner = session.hintIndex?.let {
-        GameLogic.partnerOf(level, session.remaining, it)
-    }
 
-    BoxWithConstraints(
-        // v0.3.2: strictly clipped inside the board frame — zoomed
-        // arrows/coins can never spill over HUD or buttons.
-        Modifier.fillMaxSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(p.surface, RoundedCornerShape(12.dp))
-    ) {
-        val boardDp = minOf(maxWidth, maxHeight)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Frame sized to the content view aspect, filling the available
+        // width (or height when that binds) — no tall empty bands, and
+        // strictly clipped so zoomed arrows/coins never spill over
+        // HUD or buttons.
+        val frameW = minOf(maxWidth, maxHeight * view.aspect)
+        val frameH = frameW / view.aspect
         Box(
-            Modifier.size(boardDp).align(Alignment.Center)
+            Modifier.size(frameW, frameH).align(Alignment.Center)
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.surface, RoundedCornerShape(12.dp))
                 .clipToBounds()
-                .onSizeChanged { boardPx = it.width.toFloat() }
+                .onSizeChanged {
+                    boardW = it.width.toFloat()
+                    boardH = it.height.toFloat()
+                }
                 .pointerInput(level.number, restartKey) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
                         applyGesture(centroid, pan, zoom)
@@ -1865,26 +1896,37 @@ private fun Board(
                     detectTapGestures { tap ->
                         val point = ZoomMath.screenToBoard(
                             ZoomMath.Vec(tap.x, tap.y), scale,
-                            ZoomMath.Vec(offset.x, offset.y), size.width.toFloat()
+                            ZoomMath.Vec(offset.x, offset.y),
+                            size.width.toFloat(), size.height.toFloat()
                         )
                         val frac = ZoomMath.boardToCell(
-                            point, size.width.toFloat(), level.gridSize
+                            point, size.width.toFloat(), view
                         )
-                        val tapCol = frac.x
-                        val tapRow = frac.y
+                        // v0.3.4 hit-test: distance to the arrow's drawn
+                        // polyline (segments between cell centers), so
+                        // the arrow actually touched is selected even
+                        // on dense God boards. Sliding arrows count for
+                        // picking: tapping one being exited must not
+                        // select (and penalize) a neighbor behind it.
                         var best: Int? = null
-                        var bestDist = 0.68f
+                        var bestDist = 0.5f
                         for (idx in session.remaining) {
-                            if (idx in session.sliding) continue
-                            for (cell in level.arrows[idx].path) {
-                                val d = hypot(
-                                    tapCol - (cell.col + 0.5f),
-                                    tapRow - (cell.row + 0.5f)
+                            val path = level.arrows[idx].path
+                            for (i in path.indices) {
+                                val a = ZoomMath.Vec(
+                                    path[i].col + 0.5f, path[i].row + 0.5f
                                 )
+                                val b = if (i + 1 < path.size) ZoomMath.Vec(
+                                    path[i + 1].col + 0.5f, path[i + 1].row + 0.5f
+                                ) else a
+                                val d = ZoomMath.distanceToSegment(frac, a, b)
                                 if (d < bestDist) { bestDist = d; best = idx }
                             }
                         }
-                        best?.let(onTapArrow)
+                        val picked = best
+                        if (picked != null && picked !in session.sliding) {
+                            onTapArrow(picked)
+                        }
                     }
                 }
         ) {
@@ -1894,12 +1936,14 @@ private fun Board(
                     translationX = offset.x; translationY = offset.y
                 }
             ) {
-                // Inset so edge coins/arrows fit fully inside frame.
-                val cellPx = ZoomMath.cellPx(size.width, level.gridSize)
-                val originPx = ZoomMath.originPx(size.width, level.gridSize)
+                // Content view + inset so edge coins/arrows fit fully
+                // inside the frame.
+                val cellPx = ZoomMath.cellPx(size.width, view)
+                val originX = ZoomMath.originXPx(size.width, view)
+                val originY = ZoomMath.originYPx(size.width, view)
                 fun centerOf(cell: Cell) = Offset(
-                    originPx + (cell.col + 0.5f) * cellPx,
-                    originPx + (cell.row + 0.5f) * cellPx
+                    originX + (cell.col + 0.5f) * cellPx,
+                    originY + (cell.row + 0.5f) * cellPx
                 )
 
                 // Mask silhouette dots.
@@ -2071,18 +2115,14 @@ private fun Board(
                     }
 
                     val isBlocked = idx in session.blocked
-                    val baseColor = when {
-                        isBlocked -> BlockedRed
-                        arrow.colorGroup != null -> groupColor(p, arrow.colorGroup)
-                        else -> p.arrow
-                    }
+                    val baseColor = if (isBlocked) BlockedRed else p.arrow
                     val shakeOffset = if (isBlocked) {
                         val v = Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
                         v * (sin(shakePhase * Math.PI.toFloat() * 5f) *
                             (1f - shakePhase) * cellPx * 0.16f)
                     } else Offset.Zero
                     val pts = positions.map { it + shakeOffset }
-                    val isHint = idx == session.hintIndex || idx == hintPartner
+                    val isHint = idx == session.hintIndex
 
                     if (isHint) {
                         drawArrowShape(
@@ -2093,27 +2133,27 @@ private fun Board(
                     drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
                 }
             }
-        }
-        if (ZoomMath.isZoomed(scale)) {
+            // Frame border always on top of clipped board content.
             Box(
-                Modifier.align(Alignment.TopEnd).padding(10.dp)
-                    .background(p.surface, RoundedCornerShape(50))
-                    .border(2.dp, p.text, RoundedCornerShape(50))
-                    .clickable { scale = 1f; offset = Offset.Zero }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    "⤢ Reset zoom", color = p.text, fontSize = 13.sp,
-                    maxLines = 1, softWrap = false,
-                    fontWeight = FontWeight.Bold, fontFamily = GameFont
-                )
+                Modifier.fillMaxSize()
+                    .border(3.dp, p.text, RoundedCornerShape(12.dp))
+            )
+            if (ZoomMath.isZoomed(scale)) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(10.dp)
+                        .background(p.surface, RoundedCornerShape(50))
+                        .border(2.dp, p.text, RoundedCornerShape(50))
+                        .clickable { snapToNormal() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "⤢ Reset zoom", color = p.text, fontSize = 13.sp,
+                        maxLines = 1, softWrap = false,
+                        fontWeight = FontWeight.Bold, fontFamily = GameFont
+                    )
+                }
             }
         }
-        // Frame border always on top of clipped board content.
-        Box(
-            Modifier.fillMaxSize()
-                .border(3.dp, p.text, RoundedCornerShape(12.dp))
-        )
     }
 }
 

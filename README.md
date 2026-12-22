@@ -10,7 +10,7 @@ one of 3 hearts. Clear every arrow to win.
 - Tutorial (1–3), Normal, **Boss** (every cycle pos 4) and **God** (pos 7)
   levels with dense silhouette shape boards (animals, objects, geometric)
 - **Direction deflector dots** that redirect exiting arrows
-- **Color-paired arrows** that must clear together
+- **One tap, one arrow** — exactly the tapped arrow exits
 - Timed God (>100) and Boss (>200) levels, hearts + star ratings,
   coins, streak, score
 - Animated slide-out exit past the board edge
