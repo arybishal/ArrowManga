@@ -24,6 +24,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -45,6 +47,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,6 +73,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -113,6 +118,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -122,6 +129,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
@@ -338,8 +346,19 @@ private class Audio(context: Context) {
     var musicOn = true
     var musicVolume = AudioVolume.DEFAULT_MUSIC_PERCENT
     var sfxVolume = AudioVolume.DEFAULT_SFX_PERCENT
+    // SoundPool loads async: a jingle requested before its sample is
+    // ready would silently not play. Queue it and fire on load-complete
+    // so win/game-over sounds trigger reliably exactly once.
+    private val loadedIds = mutableSetOf<Int>()
+    private val pendingPlays = mutableMapOf<Int, Pair<Float, Int>>()
 
     init {
+        pool.setOnLoadCompleteListener { _, sampleId, status ->
+            if (status == 0) {
+                loadedIds += sampleId
+                pendingPlays.remove(sampleId)?.let { (base, prio) -> play(sampleId, base, prio) }
+            }
+        }
         runCatching {
             appContext.assets.openFd("audio/click.ogg").use { clickId = pool.load(it, 1) }
             appContext.assets.openFd("audio/swipe.mp3").use { swooshId = pool.load(it, 1) }
@@ -352,6 +371,7 @@ private class Audio(context: Context) {
 
     private fun play(id: Int, base: Float, priority: Int) {
         if (!soundOn || id == 0) return
+        if (id !in loadedIds) { pendingPlays[id] = base to priority; return }
         val v = AudioVolume.sfxGain(base, sfxVolume)
         if (v > 0f) pool.play(id, v, v, priority, 0, 1f)
     }
@@ -738,6 +758,360 @@ private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) 
     }
 }
 
+
+// ---------------------------------------------------------------- game UI kit (v0.3.6)
+
+/** Chunky manga button with hard offset shadow, like real casual games. */
+@Composable
+private fun ChunkyButton(
+    p: Palette, label: String, color: Color, modifier: Modifier = Modifier,
+    textColor: Color = Color.White, fontSize: Int = 18, onClick: () -> Unit
+) {
+    Box(modifier.height(58.dp)) {
+        Box(Modifier.matchParentSize().offset(x = 0.dp, y = 5.dp)
+            .background(p.text, RoundedCornerShape(14.dp)))
+        Box(
+            Modifier.matchParentSize().padding(bottom = 5.dp)
+                .clip(RoundedCornerShape(14.dp)).background(color)
+                .border(3.dp, p.text, RoundedCornerShape(14.dp))
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = textColor, fontSize = fontSize.sp, maxLines = 1,
+                softWrap = false, fontWeight = FontWeight.Black, fontFamily = GameFont)
+        }
+    }
+}
+
+/** Big game-style ON/OFF pill toggle with animated knob. */
+@Composable
+private fun GameToggle(p: Palette, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val knob by animateFloatAsState(if (checked) 1f else 0f, tween(180), label = "knob")
+    Box(
+        Modifier.size(width = 74.dp, height = 40.dp).clip(RoundedCornerShape(999.dp))
+            .background(if (checked) Color(0xFF22C55E) else p.heartEmpty)
+            .border(3.dp, p.text, RoundedCornerShape(999.dp))
+            .clickable { onChange(!checked) }
+    ) {
+        Text(
+            if (checked) "ON" else "OFF",
+            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black,
+            fontFamily = GameFont,
+            modifier = Modifier.align(if (checked) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 9.dp)
+        )
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .offset(x = (3 + knob * 34).dp)
+                .size(30.dp).clip(CircleShape).background(Color.White)
+                .border(2.5.dp, p.text, CircleShape)
+        )
+    }
+}
+
+/** One audio row: icon + label + toggle, volume slider under it. */
+@Composable
+private fun AudioControlRow(
+    p: Palette, icon: String, label: String, on: Boolean, percent: Int,
+    onToggle: (Boolean) -> Unit, onVolume: (Int) -> Unit, onVolumeFinished: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(p.surfaceLight.copy(alpha = if (p.dark) 0.35f else 0.45f))
+            .border(2.5.dp, p.text, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(icon, fontSize = 24.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = p.text, fontSize = 18.sp, fontWeight = FontWeight.Black,
+                fontFamily = GameFont, modifier = Modifier.weight(1f))
+            GameToggle(p, on, onToggle)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🔈", fontSize = 15.sp)
+            Slider(
+                value = percent.toFloat(),
+                onValueChange = { onVolume(it.toInt()) },
+                onValueChangeFinished = onVolumeFinished,
+                valueRange = 0f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = BlockedRed, activeTrackColor = p.primary,
+                    inactiveTrackColor = p.heartEmpty
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Text("🔊", fontSize = 15.sp)
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(p.surface)
+                    .border(2.dp, p.text, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text("$percent%", color = p.text, fontSize = 13.sp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+            }
+        }
+    }
+}
+
+/**
+ * Shared Music + SFX controls (same persisted prefs + live apply in
+ * Pause and Settings — changing one place changes both).
+ */
+@Composable
+private fun AudioControls(p: Palette, store: Store, audio: Audio) {
+    AudioControlRow(
+        p, "🎵", "Music", store.musicOn, store.musicVolume,
+        onToggle = { audio.click(); store.setMusic(it) },
+        onVolume = { store.updateMusicVolume(it) },
+        onVolumeFinished = {}
+    )
+    Spacer(Modifier.height(10.dp))
+    AudioControlRow(
+        p, "🔊", "Sound effects", store.soundOn, store.sfxVolume,
+        onToggle = { if (!store.soundOn) { store.setSound(true); audio.click() }
+                     else { audio.click(); store.setSound(false) } },
+        onVolume = { store.updateSfxVolume(it) },
+        onVolumeFinished = { audio.coin() } // preview at the new level
+    )
+}
+
+/** Full-screen dim backdrop + bouncing manga card (real-game overlay). */
+@Composable
+private fun GameOverlayCard(
+    p: Palette, accent: Color, onDismiss: (() -> Unit)?,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = { onDismiss?.invoke() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val enter = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            enter.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
+        }
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f))
+                .then(if (onDismiss != null) Modifier.clickable { onDismiss() } else Modifier)
+                .padding(horizontal = 22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        val s = 0.6f + 0.4f * enter.value
+                        scaleX = s; scaleY = s
+                        alpha = enter.value.coerceIn(0f, 1f)
+                    }
+                    .clickable(enabled = false) {}
+            ) {
+                Box(Modifier.matchParentSize().offset(y = 7.dp)
+                    .background(p.text, RoundedCornerShape(24.dp)))
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 7.dp)
+                        .clip(RoundedCornerShape(24.dp)).background(p.surface)
+                        .border(3.5.dp, p.text, RoundedCornerShape(24.dp))
+                ) {
+                    Box(Modifier.fillMaxWidth().height(14.dp).background(accent))
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) { content() }
+                }
+            }
+        }
+    }
+}
+
+/** Animated sad emoji: drooping face, tear drops falling in a loop. */
+@Composable
+private fun SadEmoji(sizeDp: Int = 110) {
+    val inf = rememberInfiniteTransition(label = "sad")
+    val tear by inf.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1400), RepeatMode.Restart), label = "tear")
+    val droop by inf.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "droop")
+    Canvas(
+        Modifier.size(sizeDp.dp).graphicsLayer {
+            rotationZ = -3f + droop * 3f
+            translationY = droop * 6f
+        }
+    ) {
+        val r = size.minDimension / 2f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(Color(0xFFFFD93D), r * 0.92f, c)
+        drawCircle(Color(0xFF101828), r * 0.92f, c, style = Stroke(r * 0.07f))
+        // drooping brows
+        val ink = Color(0xFF101828)
+        drawLine(ink, Offset(c.x - r * 0.55f, c.y - r * 0.42f),
+            Offset(c.x - r * 0.18f, c.y - r * 0.28f), r * 0.09f, StrokeCap.Round)
+        drawLine(ink, Offset(c.x + r * 0.55f, c.y - r * 0.42f),
+            Offset(c.x + r * 0.18f, c.y - r * 0.28f), r * 0.09f, StrokeCap.Round)
+        // squeezed-shut eyes (arcs)
+        drawArc(ink, 20f, 140f, false,
+            topLeft = Offset(c.x - r * 0.52f, c.y - r * 0.22f),
+            size = androidx.compose.ui.geometry.Size(r * 0.36f, r * 0.30f),
+            style = Stroke(r * 0.09f, cap = StrokeCap.Round))
+        drawArc(ink, 20f, 140f, false,
+            topLeft = Offset(c.x + r * 0.16f, c.y - r * 0.22f),
+            size = androidx.compose.ui.geometry.Size(r * 0.36f, r * 0.30f),
+            style = Stroke(r * 0.09f, cap = StrokeCap.Round))
+        // frown
+        drawArc(ink, 200f, 140f, false,
+            topLeft = Offset(c.x - r * 0.34f, c.y + r * 0.18f),
+            size = androidx.compose.ui.geometry.Size(r * 0.68f, r * 0.55f),
+            style = Stroke(r * 0.10f, cap = StrokeCap.Round))
+        // falling tears, staggered
+        for ((side, phase) in listOf(-1f to 0f, 1f to 0.5f)) {
+            val t = (tear + phase) % 1f
+            val tx = c.x + side * r * 0.36f
+            val ty = c.y + r * 0.02f + t * r * 0.85f
+            val tr = r * 0.13f * (1f - t * 0.4f)
+            drawCircle(Color(0xFF38BDF8).copy(alpha = 1f - t), tr, Offset(tx, ty))
+            val tri = Path().apply {
+                moveTo(tx, ty - tr * 2.1f)
+                lineTo(tx - tr * 0.85f, ty + tr * 0.4f)
+                lineTo(tx + tr * 0.85f, ty + tr * 0.4f)
+                close()
+            }
+            drawPath(tri, Color(0xFF38BDF8).copy(alpha = 1f - t))
+        }
+    }
+}
+
+/** Animated happy emoji: bouncing face, open smile, rosy cheeks. */
+@Composable
+private fun HappyEmoji(sizeDp: Int = 104) {
+    val inf = rememberInfiniteTransition(label = "happy")
+    val bounce by inf.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "bounce")
+    Canvas(
+        Modifier.size(sizeDp.dp).graphicsLayer {
+            translationY = -bounce * 14f
+            rotationZ = -4f + bounce * 8f
+            val s = 1f + bounce * 0.05f; scaleX = s; scaleY = s
+        }
+    ) {
+        val r = size.minDimension / 2f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(Color(0xFFFFD93D), r * 0.92f, c)
+        drawCircle(Color(0xFF101828), r * 0.92f, c, style = Stroke(r * 0.07f))
+        val ink = Color(0xFF101828)
+        // happy closed eyes (upside arcs)
+        drawArc(ink, 180f, 180f, false,
+            topLeft = Offset(c.x - r * 0.54f, c.y - r * 0.34f),
+            size = androidx.compose.ui.geometry.Size(r * 0.38f, r * 0.34f),
+            style = Stroke(r * 0.10f, cap = StrokeCap.Round))
+        drawArc(ink, 180f, 180f, false,
+            topLeft = Offset(c.x + r * 0.16f, c.y - r * 0.34f),
+            size = androidx.compose.ui.geometry.Size(r * 0.38f, r * 0.34f),
+            style = Stroke(r * 0.10f, cap = StrokeCap.Round))
+        // open smile
+        drawArc(ink, 15f, 150f, true,
+            topLeft = Offset(c.x - r * 0.42f, c.y - r * 0.05f),
+            size = androidx.compose.ui.geometry.Size(r * 0.84f, r * 0.72f))
+        drawArc(Color(0xFFFF6B81), 40f, 100f, true,
+            topLeft = Offset(c.x - r * 0.26f, c.y + r * 0.16f),
+            size = androidx.compose.ui.geometry.Size(r * 0.52f, r * 0.40f))
+        // rosy cheeks
+        drawCircle(Color(0xFFFF8FA3).copy(alpha = 0.85f), r * 0.17f,
+            Offset(c.x - r * 0.60f, c.y + r * 0.18f))
+        drawCircle(Color(0xFFFF8FA3).copy(alpha = 0.85f), r * 0.17f,
+            Offset(c.x + r * 0.60f, c.y + r * 0.18f))
+    }
+}
+
+/** Stars popping in one by one. */
+@Composable
+private fun AnimatedStars(p: Palette, stars: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { i ->
+            val pop = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                delay(250L + i * 260L)
+                pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+            }
+            Text(
+                "★",
+                color = if (i < stars) CoinGold else p.heartEmpty,
+                fontSize = 52.sp, fontFamily = GameFont,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = pop.value; scaleY = pop.value
+                    rotationZ = (1f - pop.value) * -40f
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Fireworks + confetti celebration behind the win card. One Animatable
+ * drives a single Canvas (~5 bursts x 34 particles + 60 confetti) for
+ * ~2.8s — cheap, no per-particle composables.
+ */
+@Composable
+private fun Fireworks(modifier: Modifier = Modifier) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(2800)) }
+    val colors = listOf(
+        Color(0xFFE50914), Color(0xFF1E6BFF), Color(0xFFF1C40F),
+        Color(0xFF22C55E), Color(0xFFFF6B81), Color(0xFF8E24AA)
+    )
+    Canvas(modifier) {
+        val t = progress.value
+        if (t <= 0f || t >= 1f) return@Canvas
+        val rng = Random(42)
+        // bursts at fixed relative spots, staggered start times
+        val bursts = listOf(
+            Triple(0.22f, 0.24f, 0.00f), Triple(0.78f, 0.20f, 0.14f),
+            Triple(0.50f, 0.14f, 0.28f), Triple(0.14f, 0.52f, 0.42f),
+            Triple(0.86f, 0.50f, 0.52f)
+        )
+        bursts.forEachIndexed { bi, (fx, fy, start) ->
+            val bt = ((t - start) / 0.45f).coerceIn(0f, 1f)
+            if (bt <= 0f || bt >= 1f) return@forEachIndexed
+            val center = Offset(size.width * fx, size.height * fy)
+            val maxR = size.minDimension * 0.30f
+            repeat(34) { i ->
+                val angle = (i / 34f) * 2f * Math.PI.toFloat() +
+                    (rng.nextFloat() - 0.5f) * 0.25f
+                val speed = 0.55f + rng.nextFloat() * 0.45f
+                val dist = maxR * speed * (1f - (1f - bt) * (1f - bt))
+                val gravity = bt * bt * size.height * 0.10f
+                val pos = Offset(
+                    center.x + cos(angle) * dist,
+                    center.y + sin(angle) * dist + gravity
+                )
+                val tail = Offset(
+                    center.x + cos(angle) * dist * 0.82f,
+                    center.y + sin(angle) * dist * 0.82f + gravity * 0.9f
+                )
+                drawLine(
+                    colors[(bi + i) % colors.size].copy(alpha = 1f - bt),
+                    tail, pos, strokeWidth = 5f, cap = StrokeCap.Round
+                )
+                drawCircle(
+                    colors[(bi + i) % colors.size].copy(alpha = 1f - bt),
+                    radius = 4.5f, center = pos
+                )
+            }
+        }
+        // confetti rain
+        repeat(60) { i ->
+            val x = rng.nextFloat() * size.width
+            val fall = (t * 1.15f + rng.nextFloat() * 0.25f) % 1.2f
+            val y = fall * size.height
+            val sway = sin((t * 6f + i) ) * 18f
+            drawCircle(
+                colors[i % colors.size].copy(alpha = (1f - t * 0.7f).coerceIn(0f, 1f)),
+                radius = 5f + rng.nextFloat() * 4f,
+                center = Offset(x + sway, y)
+            )
+        }
+    }
+}
+
 // ---------------------------------------------------------------- rewarded ad
 
 /**
@@ -1087,12 +1461,55 @@ private fun LevelSelectScreen(
 // ---------------------------------------------------------------- settings
 
 @Composable
+private fun SettingsSection(p: Palette, title: String, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().offset(y = 5.dp)
+            .background(p.text, RoundedCornerShape(18.dp)))
+        Column(
+            Modifier.fillMaxWidth().padding(bottom = 5.dp)
+                .clip(RoundedCornerShape(18.dp)).background(p.surface)
+                .border(3.dp, p.text, RoundedCornerShape(18.dp))
+                .padding(16.dp)
+        ) {
+            Text(title, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Black,
+                fontFamily = GameFont)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+}
+
+@Composable
+private fun SettingsToggleRow(
+    p: Palette, icon: String, label: String, sub: String,
+    value: Boolean, onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(p.surfaceLight.copy(alpha = if (p.dark) 0.35f else 0.45f))
+            .border(2.5.dp, p.text, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(icon, fontSize = 24.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = p.text, fontSize = 18.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Text(sub, color = p.textSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
+        }
+        GameToggle(p, value, onChange)
+    }
+}
+
+@Composable
 private fun SettingsScreen(
     p: Palette, store: Store, audio: Audio, dark: Boolean,
     checkingUpdate: Boolean, onCheckUpdate: () -> Unit, onBack: () -> Unit
 ) {
     BackHandler { onBack() }
-    val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)
             .verticalScroll(rememberScrollState())
@@ -1100,91 +1517,44 @@ private fun SettingsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconChip(p, "←") { audio.click(); onBack() }
             Spacer(Modifier.width(14.dp))
-            Text("Settings", color = p.text, fontSize = 28.sp,
-                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Column {
+                Text("⚙ SETTINGS", color = p.text, fontSize = 30.sp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+                Text("Make the game yours", color = p.textSecondary, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
+            }
         }
         Spacer(Modifier.height(22.dp))
 
-        @Composable
-        fun ToggleRow(label: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(label, color = p.text, fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
-                    Text(sub, color = p.textSecondary, fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium, fontFamily = GameFont)
-                }
-                Switch(checked = value, onCheckedChange = { audio.click(); onChange(it) })
+        SettingsSection(p, "🎧  AUDIO") {
+            AudioControls(p, store, audio)
+            Spacer(Modifier.height(10.dp))
+            SettingsToggleRow(p, "📳", "Vibration", "Buzz on a blocked move",
+                store.vibrationOn) { audio.click(); store.setVibration(it) }
+        }
+
+        SettingsSection(p, "🎨  DISPLAY") {
+            SettingsToggleRow(p, "🌙", "Dark mode", "Ink navy manga theme",
+                dark) { audio.click(); store.setDark(it) }
+        }
+
+        SettingsSection(p, "🔄  UPDATES") {
+            if (BuildConfig.ENABLE_UPDATE_CHECK) {
+                ChunkyButton(
+                    p, if (checkingUpdate) "Checking…" else "Check for updates",
+                    BlockedRed, Modifier.fillMaxWidth()
+                ) { if (!checkingUpdate) { audio.click(); onCheckUpdate() } }
+            } else {
+                Text("Updates are delivered through the Play Store.",
+                    color = p.textSecondary, fontFamily = GameFont,
+                    fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(10.dp))
+            Text("ArrowManga v${BuildConfig.VERSION_NAME}", color = p.textSecondary,
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = GameFont,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
         }
-
-        ToggleRow("Dark mode", "Ink navy manga theme", dark) { store.setDark(it) }
-        ToggleRow("Sound effects", "Clicks, swipes and wrong-move alert", store.soundOn) { store.setSound(it) }
-        ToggleRow("Music", "Background music", store.musicOn) { store.setMusic(it) }
-        ToggleRow("Vibration", "Buzz on a blocked move", store.vibrationOn) { store.setVibration(it) }
-
-        @Composable
-        fun VolumeRow(label: String, percent: Int, onChange: (Int) -> Unit, onFinished: () -> Unit) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(p.surface).border(2.5.dp, p.text, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(label, color = p.text, fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
-                    Text("$percent%", color = p.textSecondary, fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold, fontFamily = GameFont)
-                }
-                Slider(
-                    value = percent.toFloat(),
-                    onValueChange = { onChange(it.toInt()) },
-                    onValueChangeFinished = onFinished,
-                    valueRange = 0f..100f
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        VolumeRow("🎵 Music volume", store.musicVolume, { store.updateMusicVolume(it) }) {}
-        VolumeRow("🔊 Sound effects volume", store.sfxVolume, { store.updateSfxVolume(it) }) {
-            audio.coin() // preview at the new level
-        }
-
-
-        Spacer(Modifier.height(22.dp))
-        Text("Updates", color = p.text, fontSize = 17.sp,
-            fontWeight = FontWeight.Black, fontFamily = GameFont)
-        Spacer(Modifier.height(8.dp))
-        if (BuildConfig.ENABLE_UPDATE_CHECK) {
-            Button(
-                onClick = { audio.click(); onCheckUpdate() },
-                enabled = !checkingUpdate,
-                colors = ButtonDefaults.buttonColors(containerColor = BlockedRed),
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(2.5.dp, p.text)
-            ) {
-                Text(
-                    if (checkingUpdate) "Checking…" else "Check for updates",
-                    fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = GameFont
-                )
-            }
-        } else {
-            Text("Updates are delivered through the Play Store.",
-                color = p.textSecondary, fontFamily = GameFont)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("ArrowManga v${BuildConfig.VERSION_NAME}", color = p.textSecondary,
-            fontSize = 13.sp, fontFamily = GameFont)
-
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -1218,6 +1588,8 @@ private class GameSession(val level: Level) {
     /** Floating "+1" progress per coin cell, 0..1. */
     val coinFloat = mutableStateMapOf<Cell, Float>()
     var recorded = false
+    /** Winning streak as it was before Game Over reset it (for card). */
+    var streakLost by mutableIntStateOf(0)
     // Coin-dot collect FX: consumed deflector coins stay visible while
     // the arrow slides to them, pulse/sparkle on contact, then fade.
     // Logic (session.dots) is consumed immediately as before, so
@@ -1436,6 +1808,7 @@ private fun GameScreen(
                 delay(1700); if (audio.musicOn) audio.startMusic()
             }
             GameStatus.GAME_OVER -> {
+                session.streakLost = store.winStreak
                 store.recordLoss()
                 audio.pauseMusic(); audio.gameOver()
                 delay(1800); if (audio.musicOn) audio.startMusic()
@@ -1623,27 +1996,28 @@ private fun GameScreen(
         )
     }
     if (session.paused && session.status == GameStatus.PLAYING) {
-        AlertDialog(
-            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
-            onDismissRequest = { session.paused = false },
-            title = { Text("Paused", fontFamily = GameFont, fontWeight = FontWeight.Black) },
-            text = { Text("Level ${level.number} • ${session.remaining.size} arrows left", fontFamily = GameFont) },
-            confirmButton = {
-                Button(onClick = { audio.click(); session.paused = false }) {
-                    Text("Resume", fontFamily = GameFont, fontWeight = FontWeight.Bold)
+        GameOverlayCard(p, p.primary, onDismiss = { session.paused = false }) {
+            Text("⏸ PAUSED", color = p.text, fontSize = 34.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Text("Level ${level.number} • ${session.remaining.size} arrows left • Moves ${session.moves}",
+                color = p.textSecondary, fontSize = 14.sp,
+                fontWeight = FontWeight.Bold, fontFamily = GameFont)
+            Spacer(Modifier.height(16.dp))
+            AudioControls(p, store, audio)
+            Spacer(Modifier.height(16.dp))
+            ChunkyButton(p, "▶  RESUME", Color(0xFF22C55E), Modifier.fillMaxWidth()) {
+                audio.click(); session.paused = false
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ChunkyButton(p, "↻ Restart", p.primary, Modifier.weight(1f), fontSize = 16) {
+                    audio.click(); session.paused = false; restartKey++
                 }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { audio.click(); session.paused = false; restartKey++ }) {
-                        Text("Restart", fontFamily = GameFont)
-                    }
-                    TextButton(onClick = { audio.click(); onHome() }) {
-                        Text("Home", fontFamily = GameFont)
-                    }
+                ChunkyButton(p, "⌂ Home", BlockedRed, Modifier.weight(1f), fontSize = 16) {
+                    audio.click(); onHome()
                 }
             }
-        )
+        }
     }
     if (session.status == GameStatus.WON) {
         // Natural break: interstitial at most every 4 wins (policy-safe),
@@ -1661,98 +2035,131 @@ private fun GameScreen(
             )
             if (shown) store.markInterstitialShown()
         }
-        AlertDialog(
-            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
-            onDismissRequest = {},
-            title = {
+        Box(Modifier.fillMaxSize()) {
+            Fireworks(Modifier.fillMaxSize())
+            GameOverlayCard(p, Color(0xFF22C55E), onDismiss = null) {
+                HappyEmoji()
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    if (level.number >= 500) "🏆 You finished all 500 levels!" else "🎉 Level Complete!",
-                    fontFamily = GameFont, fontWeight = FontWeight.Black
+                    if (level.number >= 500) "🏆 ALL 500 LEVELS!" else "LEVEL COMPLETE!",
+                    color = p.text, fontSize = 32.sp, textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
-            },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()) {
-                    StarsRow(p, session.winStars, size = 40)
-                    Spacer(Modifier.height(10.dp))
-                    Text("Score +${session.winScore}",
-                        fontFamily = GameFont, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    session.winReward?.let { r ->
+                AnimatedStars(p, session.winStars)
+                Spacer(Modifier.height(8.dp))
+                Text("Score +${session.winScore}", color = p.text,
+                    fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                session.winReward?.let { r ->
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(CoinGold.copy(alpha = 0.22f))
+                            .border(2.5.dp, p.text, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         if (r.firstCompletion) {
-                            Text(
-                                "🪙 Coins collected +${r.collectedCoins}  •  " +
-                                    "Level complete +${r.levelBonus}",
-                                fontFamily = GameFont, fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                            Text("Total +${r.bankedCoins} coins",
-                                fontFamily = GameFont, fontWeight = FontWeight.Black,
-                                fontSize = 16.sp)
+                            Text("🪙 Coins collected  +${r.collectedCoins}",
+                                color = p.text, fontFamily = GameFont,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("🎉 Level complete  +${r.levelBonus}",
+                                color = p.text, fontFamily = GameFont,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("TOTAL  +${r.bankedCoins} coins",
+                                color = p.text, fontFamily = GameFont,
+                                fontWeight = FontWeight.Black, fontSize = 19.sp)
                         } else {
-                            Text(
-                                "🪙 Coins collected ${r.collectedCoins}  •  " +
-                                    "Replay — coins already earned",
-                                fontFamily = GameFont, fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
+                            Text("🪙 Coins collected ${r.collectedCoins}",
+                                color = p.text, fontFamily = GameFont,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("Replay — coins already earned",
+                                color = p.textSecondary, fontFamily = GameFont,
+                                fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
-                    if (store.winStreak > 0) {
-                        Text("🔥 Winning streak x${store.winStreak}",
-                            fontFamily = GameFont, fontWeight = FontWeight.Black,
-                            fontSize = 15.sp)
-                    }
-                    Text("Moves ${session.moves} • Lives left ${session.lives}",
-                        fontFamily = GameFont, color = p.textSecondary)
                 }
-            },
-            confirmButton = {
+                if (store.winStreak > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(BlockedRed)
+                            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 14.dp, vertical = 5.dp)
+                    ) {
+                        Text("🔥 Winning streak x${store.winStreak}", color = Color.White,
+                            fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Moves ${session.moves} • Lives left ${session.lives}",
+                    fontFamily = GameFont, color = p.textSecondary,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
                 if (level.number < 500) {
-                    Button(onClick = { audio.click(); leaveWin { onNext(level.number + 1) } }) {
-                        Text("Next ▶", fontFamily = GameFont, fontWeight = FontWeight.Bold)
+                    ChunkyButton(p, "NEXT LEVEL  ▶", Color(0xFF22C55E),
+                        Modifier.fillMaxWidth(), fontSize = 20) {
+                        audio.click(); leaveWin { onNext(level.number + 1) }
                     }
                 } else {
-                    Button(onClick = { audio.click(); leaveWin { onHome() } }) {
-                        Text("Home", fontFamily = GameFont, fontWeight = FontWeight.Bold)
+                    ChunkyButton(p, "⌂  HOME", Color(0xFF22C55E),
+                        Modifier.fillMaxWidth(), fontSize = 20) {
+                        audio.click(); leaveWin { onHome() }
                     }
                 }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { audio.click(); leaveWin { restartKey++ } }) {
-                        Text("Replay", fontFamily = GameFont)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ChunkyButton(p, "↻ Replay", p.primary, Modifier.weight(1f), fontSize = 16) {
+                        audio.click(); leaveWin { restartKey++ }
                     }
                     if (level.number < 500) {
-                        TextButton(onClick = { audio.click(); leaveWin { onHome() } }) {
-                            Text("Home", fontFamily = GameFont)
+                        ChunkyButton(p, "⌂ Home", BlockedRed, Modifier.weight(1f), fontSize = 16) {
+                            audio.click(); leaveWin { onHome() }
                         }
                     }
                 }
             }
-        )
+        }
     }
     if (session.status == GameStatus.GAME_OVER) {
-        AlertDialog(
-            containerColor = p.surface, shape = RoundedCornerShape(12.dp),
-            onDismissRequest = {},
-            title = { Text("💔 Game Over", fontFamily = GameFont, fontWeight = FontWeight.Black) },
-            text = {
-                Text(
-                    "${session.gameOverReason}\n${session.remaining.size} arrows were left on level ${level.number}.",
-                    fontFamily = GameFont
-                )
-            },
-            confirmButton = {
-                Button(onClick = { audio.click(); restartKey++ }) {
-                    Text("↻ Retry", fontFamily = GameFont, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { audio.click(); onHome() }) {
-                    Text("Home", fontFamily = GameFont)
+        GameOverlayCard(p, BlockedRed, onDismiss = null) {
+            SadEmoji()
+            Spacer(Modifier.height(2.dp))
+            Text("GAME OVER", color = BlockedRed, fontSize = 40.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Text(session.gameOverReason, color = p.text, fontSize = 18.sp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(p.surfaceLight.copy(alpha = if (p.dark) 0.35f else 0.45f))
+                    .border(2.5.dp, p.text, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Level ${level.number} reached", color = p.text,
+                    fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 17.sp)
+                Text("${session.remaining.size} arrows were left • Moves ${session.moves}",
+                    color = p.textSecondary, fontFamily = GameFont,
+                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                if (session.streakLost > 0) {
+                    Text("💔 Winning streak x${session.streakLost} lost",
+                        color = BlockedRed, fontFamily = GameFont,
+                        fontWeight = FontWeight.Black, fontSize = 15.sp)
                 }
             }
-        )
+            Spacer(Modifier.height(12.dp))
+            Text("Don't give up — you can do it! 💪", color = p.textSecondary,
+                fontFamily = GameFont, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(16.dp))
+            ChunkyButton(p, "↻  TRY AGAIN", BlockedRed,
+                Modifier.fillMaxWidth(), fontSize = 20) {
+                audio.click(); restartKey++
+            }
+            Spacer(Modifier.height(12.dp))
+            ChunkyButton(p, "⌂  HOME", p.primary, Modifier.fillMaxWidth(), fontSize = 17) {
+                audio.click(); onHome()
+            }
+        }
     }
     var deadlockDismissed by remember(level.number, restartKey) { mutableStateOf(false) }
     if (session.status == GameStatus.DEADLOCKED && !deadlockDismissed) {
