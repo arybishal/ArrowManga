@@ -270,4 +270,24 @@ class LevelsTest {
         assertFalse(isNewerVersion("v0.1.0", "0.1.0"))
         assertFalse(isNewerVersion("v0.1.0", "0.2.0"))
     }
+
+    @Test fun level22VideoRedArrowsWereLegitimatelyBlocked() {
+        // User video 2026-12-25, Level 22, 39 arrows left: tapped
+        // arrows 27 and 38 turned red and cost hearts. Reconstructed
+        // board (remaining set + dots, one dot consumed at (20,6))
+        // proves both were blocked via deflector coins, not a
+        // validation bug: 27 head (7,8) LEFT -> coin (7,7) deflects
+        // UP -> coin (2,7) deflects RIGHT -> arrow 13 at (2,8).
+        // 38 head (21,17) RIGHT -> coin (21,20) deflects UP ->
+        // arrow 0 tail at (19,20).
+        val level = decoder().decode(22)!!
+        val remaining = setOf(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,17,
+            18,19,21,22,24,26,27,28,30,31,32,35,36,37,38,39,43,45,48,49,58,66)
+        val dots = level.orphanDots
+            .filter { it.cell != Cell(20, 6) }.associateBy { it.cell }
+        assertNull(GameLogic.tapOutcome(level, remaining, dots, 27))
+        assertNull(GameLogic.tapOutcome(level, remaining, dots, 38))
+        // And the board was not deadlocked: clear arrows existed.
+        assertNotNull(GameLogic.hint(level, remaining, dots))
+    }
 }

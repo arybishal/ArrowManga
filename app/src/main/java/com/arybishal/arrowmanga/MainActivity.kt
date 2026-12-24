@@ -1615,6 +1615,21 @@ private class GameSession(val level: Level) {
     val coinPulse = mutableStateMapOf<Cell, Float>()
 }
 
+/** Content-bounding-box view framing the board (shared by Board + slide). */
+private fun boardViewFor(level: Level): ZoomMath.View {
+    val cells = level.mask + level.arrows.flatMap { it.path } +
+        level.orphanDots.map { it.cell }
+    return if (cells.isEmpty() || level.mask.isEmpty()) {
+        ZoomMath.viewFor(0, level.gridSize - 1, 0, level.gridSize - 1, level.gridSize)
+    } else {
+        ZoomMath.viewFor(
+            cells.minOf { it.col }, cells.maxOf { it.col },
+            cells.minOf { it.row }, cells.maxOf { it.row },
+            level.gridSize
+        )
+    }
+}
+
 @Composable
 private fun GameScreen(
     p: Palette, store: Store, audio: Audio, level: Level,
@@ -1731,7 +1746,13 @@ private fun GameScreen(
             // disappear instantly. User 2026-12-22: must flow
             // "salalala sarp jastae" — constant flow speed after a
             // gentle 15% ease-in, no whip acceleration.
-            val track = SnakeTrack.forExit(level.arrows[idx], info.route)
+            // Cap travel at the visible frame edge: route runs to the
+            // grid edge, frame clips at the content view — uncapped,
+            // the arrow vanished then slid invisibly ~0.5s (Level 22
+            // video 2026-12-25), delaying count/win.
+            val track = SnakeTrack.forExit(
+                level.arrows[idx], info.route, boardViewFor(level)
+            )
             session.slideTracks[idx] = track
             val duration = SnakeTiming.durationMs(track.totalTravel)
             // Coin collect: when the head reaches each consumed coin
@@ -1862,7 +1883,7 @@ private fun GameScreen(
                 // + "God 17 • Legend • 67 arrows left") and ran under the
                 // coin pill, truncating. Short subtitle always fits.
                 Text(
-                    "${level.difficultyLabel} • ${session.remaining.size} arrows left",
+                    "${level.difficultyLabel} • ${session.remaining.size - session.sliding.size} arrows left",
                     color = p.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
@@ -2030,7 +2051,7 @@ private fun GameScreen(
             onDismiss = { audio.pauseResume(); session.paused = false }) {
             Text("⏸ PAUSED", color = p.text, fontSize = 34.sp,
                 fontWeight = FontWeight.Black, fontFamily = GameFont)
-            Text("Level ${level.number} • ${session.remaining.size} arrows left • Moves ${session.moves}",
+            Text("Level ${level.number} • ${session.remaining.size - session.sliding.size} arrows left • Moves ${session.moves}",
                 color = p.textSecondary, fontSize = 14.sp,
                 fontWeight = FontWeight.Bold, fontFamily = GameFont)
             Spacer(Modifier.height(16.dp))
@@ -2169,7 +2190,7 @@ private fun GameScreen(
             ) {
                 Text("Level ${level.number} reached", color = p.text,
                     fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 17.sp)
-                Text("${session.remaining.size} arrows were left • Moves ${session.moves}",
+                Text("${session.remaining.size - session.sliding.size} arrows were left • Moves ${session.moves}",
                     color = p.textSecondary, fontFamily = GameFont,
                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 if (session.streakLost > 0) {
@@ -2281,19 +2302,7 @@ private fun Board(
     // v0.3.4 board sizing: frame the level's content bounding box
     // (mask + arrows + coin dots) instead of the whole grid, so
     // God/Boss silhouettes fill the frame width with no empty bands.
-    val view = remember(level.number) {
-        val cells = level.mask + level.arrows.flatMap { it.path } +
-            level.orphanDots.map { it.cell }
-        if (cells.isEmpty() || level.mask.isEmpty()) {
-            ZoomMath.viewFor(0, level.gridSize - 1, 0, level.gridSize - 1, level.gridSize)
-        } else {
-            ZoomMath.viewFor(
-                cells.minOf { it.col }, cells.maxOf { it.col },
-                cells.minOf { it.row }, cells.maxOf { it.row },
-                level.gridSize
-            )
-        }
-    }
+    val view = remember(level.number) { boardViewFor(level) }
     // Static arrow ribbons precomputed once per level from the same
     // snake track used for sliding, so the first slide frame matches
     // the resting shape exactly and the per-frame draw does no path

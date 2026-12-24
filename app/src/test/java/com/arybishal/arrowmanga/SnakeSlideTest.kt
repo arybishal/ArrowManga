@@ -146,9 +146,36 @@ class SnakeSlideTest {
                 SnakeTiming.progress(SnakeTiming.timeFractionForProgress(p)), 1e-3f)
         }
         // Duration: ~100ms/cell, floored, capped.
-        assertEquals(450, SnakeTiming.durationMs(2f))
+        assertEquals(350, SnakeTiming.durationMs(2f))
         assertEquals(1000, SnakeTiming.durationMs(10f))
         assertEquals(2000, SnakeTiming.durationMs(40f))
+    }
+
+    @Test
+    fun travelCappedAtVisibleFrameEdgeNotGridEdge() {
+        // Level 22 user video 2026-12-25: arrow at (0,19)->(0,18)
+        // exits RIGHT; route runs to grid col 25 but the frame clips
+        // at frame edge x=21.38 (view cols 4..20 + inset). Uncapped travel was
+        // 9 cells / 900ms, ~0.5s of it invisible after the arrow
+        // vanished at the frame edge, delaying removal and the
+        // arrows-left count. Capped: tail just past the frame edge.
+        val a = ArrowModel(62, listOf(Cell(0, 19), Cell(0, 18)), Dir.RIGHT)
+        val r = (20..25).map { Cell(0, it) }
+        val view = ZoomMath.View(minCol = 4f, minRow = 0f, cols = 17f, rows = 25f)
+        val uncapped = SnakeTrack.forExit(a, r)
+        val capped = SnakeTrack.forExit(a, r, view)
+        assertEquals(9f, uncapped.totalTravel, 0.01f)
+        // Tail starts x=18.5, frame edge x=21.38, +0.35 margin.
+        assertEquals(3.23f, capped.totalTravel, 0.02f)
+        assertTrue(SnakeTiming.durationMs(capped.totalTravel) <= 350)
+        // At full capped travel the tail is past the frame edge.
+        assertTrue(capped.tailPoint(capped.totalTravel).x > 21.38f)
+        // Left exit symmetric: view minCol 4, edge x=3.62.
+        val aL = ArrowModel(0, listOf(Cell(5, 6), Cell(5, 7)), Dir.LEFT)
+        val rL = (5 downTo -1).map { Cell(5, it) }
+        val cappedL = SnakeTrack.forExit(aL, rL, view)
+        assertTrue(cappedL.tailPoint(cappedL.totalTravel).x < 3.62f)
+        assertTrue(cappedL.totalTravel < SnakeTrack.forExit(aL, rL).totalTravel)
     }
 
     @Test

@@ -38,12 +38,56 @@ class SnakeTrack private constructor(
     val bodyLength: Float,
     /** Arc position where the exit route ends (first cell outside). */
     val routeEndArc: Float,
-    private val vertexArc: FloatArray
+    private val vertexArc: FloatArray,
+    /** Cap on travel: tail past the visible frame edge (v0.3.8). */
+    private val travelCap: Float = Float.POSITIVE_INFINITY
 ) {
     val totalLength: Float get() = cum.last()
 
-    /** Arc distance the whole arrow travels until the tail is clear. */
-    val totalTravel: Float get() = routeEndArc + CLEAR_CELLS
+    /**
+     * Arc distance the whole arrow travels until the tail is clear.
+     * Capped at the visible frame edge when a view is given: the exit
+     * route runs to the GRID edge, but the frame clips at the content
+     * view (e.g. Level 22 view cols 4..20 of a 25 grid), so uncapped
+     * travel kept the arrow sliding invisibly for ~0.5s after it had
+     * vanished, delaying removal / arrows-left / win (user video
+     * 2026-12-25).
+     */
+    val totalTravel: Float get() = min(routeEndArc + CLEAR_CELLS, travelCap)
+
+    /**
+     * Travel at which the tail passes the frame edge of [view] in the
+     * final exit direction (+ small margin), or POSITIVE_INFINITY when
+     * the track never crosses that edge.
+     */
+    fun travelUntilTailPast(view: ZoomMath.View): Float {
+        val dir = tangentAt(routeEndArc)
+        val edge = when {
+            dir.x > 0.5f -> view.minCol + view.cols + ZoomMath.INSET_CELLS
+            dir.x < -0.5f -> view.minCol - ZoomMath.INSET_CELLS
+            dir.y > 0.5f -> view.minRow + view.rows + ZoomMath.INSET_CELLS
+            else -> view.minRow - ZoomMath.INSET_CELLS
+        }
+        fun coord(p: ZoomMath.Vec) = if (kotlin.math.abs(dir.x) > 0.5f) p.x else p.y
+        val sign = if (kotlin.math.abs(dir.x) > 0.5f) dir.x else dir.y
+        var edgeArc = Float.POSITIVE_INFINITY
+        for (i in 1 until points.size) {
+            if (cum[i] < headArc0) continue
+            val a = (coord(points[i - 1]) - edge) * sign
+            val b = (coord(points[i]) - edge) * sign
+            if (a < 0f && b >= 0f) {
+                val f = if (b - a > 1e-6f) -a / (b - a) else 0f
+                edgeArc = cum[i - 1] + f * (cum[i] - cum[i - 1])
+                break
+            }
+        }
+        if (!edgeArc.isFinite()) return Float.POSITIVE_INFINITY
+        // Tail arc at travel 0 is headArc0 - bodyLength.
+        return edgeArc - (headArc0 - bodyLength) + FRAME_CLEAR_MARGIN
+    }
+
+    fun withTravelCap(cap: Float): SnakeTrack =
+        SnakeTrack(points, cum, headArc0, bodyLength, routeEndArc, vertexArc, cap)
 
     /** Point at arc distance [arc] (clamped to the track ends). */
     fun pointAt(arc: Float): ZoomMath.Vec {
@@ -119,6 +163,8 @@ class SnakeTrack private constructor(
         const val SAMPLE_STEP = 0.08f
         /** Extra cells past the route end so the tail clears the frame. */
         const val CLEAR_CELLS = 2.0f
+        /** Margin past the frame edge before the slide ends (cells). */
+        const val FRAME_CLEAR_MARGIN = 0.35f
         private const val BEZIER_STEPS = 20
 
         private fun center(cell: Cell) =
@@ -130,7 +176,9 @@ class SnakeTrack private constructor(
          * past the route end far enough for the whole body + clear
          * margin to leave.
          */
-        fun forExit(arrow: ArrowModel, route: List<Cell>): SnakeTrack {
+        fun forExit(
+            arrow: ArrowModel, route: List<Cell>, view: ZoomMath.View? = null
+        ): SnakeTrack {
             val spineCells = arrow.path.reversed() + route
             val spine = spineCells.map { center(it) }.toMutableList()
             // Straight extension beyond the route end.
@@ -140,8 +188,10 @@ class SnakeTrack private constructor(
                 spine.last().x + lastDir.x * extLen,
                 spine.last().y + lastDir.y * extLen
             )
-            return build(spine, headVertex = arrow.path.size - 1,
+            val track = build(spine, headVertex = arrow.path.size - 1,
                 routeEndVertex = spineCells.size - 1)
+            return if (view == null) track
+            else track.withTravelCap(track.travelUntilTailPast(view))
         }
 
         /**
@@ -253,7 +303,7 @@ class SnakeTrack private constructor(
  */
 object SnakeTiming {
     const val MS_PER_CELL = 100f
-    const val MIN_DURATION_MS = 450
+    const val MIN_DURATION_MS = 350
     const val MAX_DURATION_MS = 2000
     private const val RAMP = 0.15f
     private const val START_VELOCITY = 0.35f
