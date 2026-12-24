@@ -176,6 +176,11 @@ private fun palette(dark: Boolean) = if (dark) Palette(
 
 private val BlockedRed = Color(0xFFE50914)
 private val CoinGold = Color(0xFFF1C40F)
+// Deflector coins (v0.3.9): electric-blue disc + thick white arrow so
+// they can never be mistaken for plain gold collect coins. The gold
+// outer ring says "still collectible (+1)".
+private val DeflectorBlue = Color(0xFF1E6BFF)
+private val DeflectorBlueDark = Color(0xFF0B3D99)
 
 // ---------------------------------------------------------------- progress store
 
@@ -1961,10 +1966,36 @@ private fun GameScreen(
                 onTapArrow = ::onTapArrow
             )
         }
-        Text(
-            "Pinch to zoom • drag to pan", color = p.textSecondary, fontSize = 11.sp,
-            fontFamily = GameFont, modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
+        // v0.3.9 legend: plain gold coin vs blue deflector coin were
+        // too easy to confuse (user circled deflectors on Level 22).
+        // Shown whenever the level has deflectors; pinch hint stays.
+        if (level.orphanDots.any { it.deflectTo != null }) {
+            Row(
+                Modifier.align(Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                LegendCoin(deflector = false)
+                Text(
+                    " = +${Economy.BOARD_COIN_VALUE}   ",
+                    color = p.textSecondary, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
+                    maxLines = 1, softWrap = false
+                )
+                LegendCoin(deflector = true)
+                Text(
+                    " = turns arrow that way   •   pinch to zoom",
+                    color = p.textSecondary, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
+                    maxLines = 1, softWrap = false
+                )
+            }
+        } else {
+            Text(
+                "Pinch to zoom • drag to pan", color = p.textSecondary, fontSize = 11.sp,
+                fontFamily = GameFont, modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
@@ -2004,7 +2035,8 @@ private fun GameScreen(
                     "A hint costs ${Economy.HINT_COST_COINS} coins. You have ${store.coins} coins.\n" +
                         "Collect board coins (+${Economy.BOARD_COIN_VALUE} each), finish a level " +
                         "for +${Economy.LEVEL_COMPLETE_COINS} coins, or watch an ad for " +
-                        "+${Economy.REWARDED_AD_COINS} coins.",
+                        "+${Economy.REWARDED_AD_COINS} coins.\n" +
+                        "Blue arrow coins turn a sliding arrow in the arrow's direction.",
                     fontFamily = GameFont
                 )
             },
@@ -2247,6 +2279,43 @@ private fun GameScreen(
 
 // ---------------------------------------------------------------- board canvas
 
+/** Legend icons matching the board coins exactly (v0.3.9). */
+@Composable
+private fun LegendCoin(deflector: Boolean) {
+    Canvas(Modifier.size(18.dp)) {
+        val c = center
+        val r = size.minDimension / 2f
+        if (deflector) {
+            drawCircle(Color(0xFFF6C90E), r, c)
+            drawCircle(Color(0xFFB8860B), r, c, style = Stroke(width = r * 0.16f))
+            drawCircle(DeflectorBlue, r * 0.78f, c)
+            drawCircle(DeflectorBlueDark, r * 0.78f, c, style = Stroke(width = r * 0.10f))
+            // Thick white up-arrow, same proportions as the board.
+            drawLine(
+                Color.White, c + Offset(0f, r * 0.42f), c + Offset(0f, -r * 0.18f),
+                strokeWidth = r * 0.34f, cap = StrokeCap.Round
+            )
+            drawPath(
+                Path().apply {
+                    moveTo(c.x, c.y - r * 0.62f)
+                    lineTo(c.x + r * 0.40f, c.y - r * 0.10f)
+                    lineTo(c.x - r * 0.40f, c.y - r * 0.10f)
+                    close()
+                },
+                Color.White
+            )
+        } else {
+            drawCircle(Color(0xFFF6C90E), r, c)
+            drawCircle(Color(0xFFB8860B), r, c, style = Stroke(width = r * 0.16f))
+            drawCircle(
+                Color(0xFFFFE082), r * 0.68f, c,
+                style = Stroke(width = r * 0.14f)
+            )
+            drawCircle(Color(0xFFB8860B), r * 0.22f, c)
+        }
+    }
+}
+
 @Composable
 private fun Board(
     p: Palette, level: Level, session: GameSession, audio: Audio,
@@ -2417,67 +2486,107 @@ private fun Board(
                     )
                 }
 
-                // Deflector dots drawn as COINS (user 2026-12-20):
-                // gold coin + rim + inner ring, direction tick kept
-                // readable on top. Collect FX coins scale-pulse,
-                // sparkle and fade after the arrow reaches them.
+                // Board coins (v0.3.9 clarity fix — user circled the
+                // deflectors on Level 22: the tiny blue tick inside a
+                // gold coin was unreadable next to plain coins):
+                //  - plain coin = gold collect coin (+1), as before;
+                //  - deflector = big electric-blue disc, thick WHITE
+                //    direction arrow, gold outer ring (still +1),
+                //    soft pulsing glow ring so it stands out.
+                // Collect FX coins scale-pulse, sparkle and fade after
+                // the arrow reaches them. Mechanics unchanged.
                 for ((cell, dot) in session.dots + session.coinFx) {
                     val c = centerOf(cell)
                     val dir = dot.deflectTo
-                    val pulse = session.coinPulse[cell] ?: 0f
-                    val scaleFx = 1f + pulse * 0.55f
-                    val alphaFx = 1f - pulse * 0.85f
-                    val r = cellPx * 0.32f * scaleFx
-                    // coin body + rim + inner ring + shine
-                    drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
-                    drawCircle(
-                        Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
-                        style = Stroke(width = cellPx * 0.07f)
-                    )
-                    drawCircle(
-                        Color(0xFFFFE082).copy(alpha = alphaFx), r * 0.68f, c,
-                        style = Stroke(width = cellPx * 0.05f)
-                    )
-                    drawCircle(
-                        Color.White.copy(alpha = 0.75f * alphaFx),
-                        r * 0.20f, c + Offset(-r * 0.35f, -r * 0.35f)
-                    )
-                    if (pulse > 0f) {
-                        // sparkle burst
-                        repeat(6) { i ->
-                            val ang = i * Math.PI.toFloat() / 3f + pulse * 1.2f
-                            val v = Offset(kotlin.math.cos(ang), kotlin.math.sin(ang))
-                            drawLine(
-                                CoinGold.copy(alpha = alphaFx),
-                                c + v * r * 1.05f, c + v * r * (1.35f + pulse * 0.5f),
-                                strokeWidth = cellPx * 0.06f, cap = StrokeCap.Round
+                    val collectPulse = session.coinPulse[cell] ?: 0f
+                    val scaleFx = 1f + collectPulse * 0.55f
+                    val alphaFx = 1f - collectPulse * 0.85f
+                    if (dir != null) {
+                        val r = cellPx * 0.37f * scaleFx
+                        if (collectPulse == 0f) {
+                            // Pulsing glow ring (reuses the hint pulse).
+                            drawCircle(
+                                DeflectorBlue.copy(
+                                    alpha = 0.18f + pulseAlpha * 0.30f
+                                ),
+                                r * (1.06f + pulseAlpha * 0.10f), c,
+                                style = Stroke(width = cellPx * 0.055f)
                             )
                         }
-                    }
-                    if (dir != null) {
-                        val v = Offset(dir.dc.toFloat(), dir.dr.toFloat())
-                        drawLine(
-                            p.primary.copy(alpha = alphaFx),
-                            c - v * cellPx * 0.14f, c + v * cellPx * 0.20f,
-                            strokeWidth = cellPx * 0.10f, cap = StrokeCap.Round
+                        // Gold outer ring = still a collectible coin.
+                        drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
+                        drawCircle(
+                            Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
+                            style = Stroke(width = cellPx * 0.06f)
                         )
+                        // Blue disc.
+                        drawCircle(
+                            DeflectorBlue.copy(alpha = alphaFx), r * 0.78f, c
+                        )
+                        drawCircle(
+                            DeflectorBlueDark.copy(alpha = alphaFx), r * 0.78f, c,
+                            style = Stroke(width = cellPx * 0.04f)
+                        )
+                        // Thick white direction arrow, readable at
+                        // Level-22 cell size (~17px cells on phone).
+                        val v = Offset(dir.dc.toFloat(), dir.dr.toFloat())
                         val perp = Offset(-v.y, v.x)
-                        val tip = c + v * cellPx * 0.30f
-                        val base = c + v * cellPx * 0.10f
+                        drawLine(
+                            Color.White.copy(alpha = alphaFx),
+                            c - v * r * 0.42f, c + v * r * 0.18f,
+                            strokeWidth = r * 0.34f, cap = StrokeCap.Round
+                        )
+                        val tip = c + v * r * 0.62f
+                        val base = c + v * r * 0.10f
                         drawPath(
                             Path().apply {
                                 moveTo(tip.x, tip.y)
-                                lineTo(base.x + perp.x * cellPx * 0.13f, base.y + perp.y * cellPx * 0.13f)
-                                lineTo(base.x - perp.x * cellPx * 0.13f, base.y - perp.y * cellPx * 0.13f)
+                                lineTo(
+                                    base.x + perp.x * r * 0.40f,
+                                    base.y + perp.y * r * 0.40f
+                                )
+                                lineTo(
+                                    base.x - perp.x * r * 0.40f,
+                                    base.y - perp.y * r * 0.40f
+                                )
                                 close()
                             },
-                            p.primary.copy(alpha = alphaFx)
+                            Color.White.copy(alpha = alphaFx)
                         )
                     } else {
+                        val r = cellPx * 0.32f * scaleFx
+                        // coin body + rim + inner ring + shine
+                        drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
+                        drawCircle(
+                            Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
+                            style = Stroke(width = cellPx * 0.07f)
+                        )
+                        drawCircle(
+                            Color(0xFFFFE082).copy(alpha = alphaFx), r * 0.68f, c,
+                            style = Stroke(width = cellPx * 0.05f)
+                        )
+                        drawCircle(
+                            Color.White.copy(alpha = 0.75f * alphaFx),
+                            r * 0.20f, c + Offset(-r * 0.35f, -r * 0.35f)
+                        )
                         drawCircle(
                             Color(0xFFB8860B).copy(alpha = alphaFx),
                             cellPx * 0.09f, c
                         )
+                    }
+                    if (collectPulse > 0f) {
+                        // sparkle burst
+                        val r = cellPx * 0.34f * scaleFx
+                        repeat(6) { i ->
+                            val ang = i * Math.PI.toFloat() / 3f + collectPulse * 1.2f
+                            val v = Offset(kotlin.math.cos(ang), kotlin.math.sin(ang))
+                            drawLine(
+                                CoinGold.copy(alpha = alphaFx),
+                                c + v * r * 1.05f,
+                                c + v * r * (1.35f + collectPulse * 0.5f),
+                                strokeWidth = cellPx * 0.06f, cap = StrokeCap.Round
+                            )
+                        }
                     }
                 }
 
