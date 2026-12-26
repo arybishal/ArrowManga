@@ -13,6 +13,14 @@ one of 3 hearts. Clear every arrow to win.
 - **One tap, one arrow** — exactly the tapped arrow exits
 - Timed God (>100) and Boss (>200) levels, hearts + star ratings,
   coins, streak, score
+- **Difficulty ramp from Level 32 (v0.4.0):** Hard (32-60) -> Expert
+  (61-120) -> Master (121-250) -> Legend (251-500). Extra blue
+  deflector coins (plain coins converted, still +1), padlocked
+  arrows that unlock when their key coin is collected, hearts
+  3 -> 2 (God 1 from 61), a timer on every level from 32 tightening
+  per band, hint cost 100 -> 150 -> 200 and no hint on God levels.
+  Every modified level is solver-verified solvable (DifficultyTest);
+  levels 1-31 unchanged.
 - Animated slide-out exit past the board edge
 - Loud "daaang" alert sound on a wrong/blocked tap
 - Thin clean line arrows with small heads (v0.2.1, per player feedback)
@@ -61,7 +69,8 @@ uninstall-free.
 ## Coins, hints and ads
 
 - 5 free hints for every player (granted once, incl. upgrades), then
-  1 hint = 100 coins. Each board coin an arrow touches collects
+  1 hint = 100 coins (150 from Level 121, 200 from 251; no hint
+  on God levels from 32). Each board coin an arrow touches collects
   +1 coin — those collected coins are the ONLY level earnings
   (completing a level pays no bonus, v0.3.10), banked only on
   first completion (replays bank 0, anti-farming).

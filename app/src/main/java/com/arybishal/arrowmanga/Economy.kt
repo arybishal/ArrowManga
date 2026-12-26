@@ -14,9 +14,9 @@ object Economy {
     enum class HintCharge { FREE, PAID, NOT_ENOUGH_COINS }
 
     /** Decide how a hint is paid for. Pure logic, unit-tested. */
-    fun hintCharge(freeHints: Int, coins: Int): HintCharge = when {
+    fun hintCharge(freeHints: Int, coins: Int, cost: Int = HINT_COST_COINS): HintCharge = when {
         freeHints > 0 -> HintCharge.FREE
-        coins >= HINT_COST_COINS -> HintCharge.PAID
+        coins >= cost -> HintCharge.PAID
         else -> HintCharge.NOT_ENOUGH_COINS
     }
 

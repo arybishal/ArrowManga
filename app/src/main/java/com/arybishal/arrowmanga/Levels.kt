@@ -100,7 +100,7 @@ fun levelTypeFor(level: Int): LevelType {
 }
 
 /** Seconds on the clock, or 0 when the level is untimed (God >100, Boss >200). */
-fun timerSecondsFor(levelNumber: Int, arrowCount: Int): Int = when {
+fun timerSecondsForLegacy(levelNumber: Int, arrowCount: Int): Int = when {
     levelTypeFor(levelNumber) == LevelType.GOD && levelNumber > 100 -> {
         val base = (45.0 - (levelNumber - 100) * (20.0 / 400.0)).coerceIn(25.0, 45.0)
         val perArrow = (2.5 - (levelNumber - 100) * (1.0 / 400.0)).coerceIn(1.5, 2.5)
@@ -251,8 +251,13 @@ object GameLogic {
         dots: Map<Cell, OrphanDot>,
         arrowIndex: Int,
         ignoreIndex: Int? = null,
-        sliding: Set<Int> = emptySet()
+        sliding: Set<Int> = emptySet(),
+        locks: Map<Int, Cell> = emptyMap()
     ): ExitInfo {
+        // v0.4.0 locked arrow: blocked until its key coin is collected
+        // (the key cell leaves [dots] when an exiting arrow crosses it).
+        val keyCell = locks[arrowIndex]
+        if (keyCell != null && keyCell in dots) return ExitInfo(blocked = true)
         val arrow = level.arrows[arrowIndex]
         val occupied = HashSet<Cell>()
         for (j in remaining) {
@@ -290,9 +295,10 @@ object GameLogic {
         remaining: Set<Int>,
         dots: Map<Cell, OrphanDot>,
         arrowIndex: Int,
-        sliding: Set<Int> = emptySet()
+        sliding: Set<Int> = emptySet(),
+        locks: Map<Int, Cell> = emptyMap()
     ): List<Pair<Int, ExitInfo>>? {
-        val info = exitInfo(level, remaining, dots, arrowIndex, sliding = sliding)
+        val info = exitInfo(level, remaining, dots, arrowIndex, sliding = sliding, locks = locks)
         return if (info.blocked) null else listOf(arrowIndex to info)
     }
 
@@ -301,17 +307,19 @@ object GameLogic {
         remaining: Set<Int>,
         dots: Map<Cell, OrphanDot>,
         arrowIndex: Int,
-        sliding: Set<Int> = emptySet()
-    ): Boolean = tapOutcome(level, remaining, dots, arrowIndex, sliding) == null
+        sliding: Set<Int> = emptySet(),
+        locks: Map<Int, Cell> = emptyMap()
+    ): Boolean = tapOutcome(level, remaining, dots, arrowIndex, sliding, locks) == null
 
     /** First arrow that can exit now — used for hints. */
     fun hint(
         level: Level,
         remaining: Set<Int>,
         dots: Map<Cell, OrphanDot>,
-        sliding: Set<Int> = emptySet()
+        sliding: Set<Int> = emptySet(),
+        locks: Map<Int, Cell> = emptyMap()
     ): Int? = remaining.sorted().firstOrNull {
-        it !in sliding && tapOutcome(level, remaining, dots, it, sliding) != null
+        it !in sliding && tapOutcome(level, remaining, dots, it, sliding, locks) != null
     }
 
     /** True when arrows remain but none of them can exit. */
@@ -319,9 +327,10 @@ object GameLogic {
         level: Level,
         remaining: Set<Int>,
         dots: Map<Cell, OrphanDot>,
-        sliding: Set<Int> = emptySet()
+        sliding: Set<Int> = emptySet(),
+        locks: Map<Int, Cell> = emptyMap()
     ): Boolean {
         if (remaining.isEmpty() || sliding.isNotEmpty()) return false
-        return hint(level, remaining, dots, sliding) == null
+        return hint(level, remaining, dots, sliding, locks) == null
     }
 }

@@ -99,14 +99,14 @@ class LevelsTest {
         assertEquals(LevelType.GOD, levelTypeFor(500))
     }
 
-    @Test fun timersOnlyForLateBossAndGod() {
-        assertEquals(0, timerSecondsFor(10, 50))   // God but <= 100
-        assertEquals(0, timerSecondsFor(105, 50))  // normal
-        assertTrue(timerSecondsFor(115, 50) > 0)   // God > 100 (115 = cycle pos 7)
-        assertEquals(0, timerSecondsFor(196, 50))  // Boss but <= 200
-        assertTrue(timerSecondsFor(210, 50) > 0)   // Boss > 200 (210 = cycle pos 4)
+    @Test fun legacyTimersOnlyForLateBossAndGod() {
+        assertEquals(0, timerSecondsForLegacy(10, 50))   // God but <= 100
+        assertEquals(0, timerSecondsForLegacy(105, 50))  // normal
+        assertTrue(timerSecondsForLegacy(115, 50) > 0)   // God > 100 (115 = cycle pos 7)
+        assertEquals(0, timerSecondsForLegacy(196, 50))  // Boss but <= 200
+        assertTrue(timerSecondsForLegacy(210, 50) > 0)   // Boss > 200 (210 = cycle pos 4)
         // More arrows -> more time.
-        assertTrue(timerSecondsFor(115, 100) > timerSecondsFor(115, 10))
+        assertTrue(timerSecondsForLegacy(115, 100) > timerSecondsForLegacy(115, 10))
     }
 
     @Test fun scoringAndStars() {

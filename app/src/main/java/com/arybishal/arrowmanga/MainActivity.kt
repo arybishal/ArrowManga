@@ -291,11 +291,11 @@ private class Store(context: Context) {
     }
 
     /** Pay for one hint: free hints first, then 100 coins. */
-    fun chargeHint(): Economy.HintCharge {
-        val charge = Economy.hintCharge(freeHints, coins)
+    fun chargeHint(cost: Int = Economy.HINT_COST_COINS): Economy.HintCharge {
+        val charge = Economy.hintCharge(freeHints, coins, cost)
         when (charge) {
             Economy.HintCharge.FREE -> { freeHints--; save() }
-            Economy.HintCharge.PAID -> { coins -= Economy.HINT_COST_COINS; save() }
+            Economy.HintCharge.PAID -> { coins -= cost; save() }
             Economy.HintCharge.NOT_ENOUGH_COINS -> { /* no deduction */ }
         }
         return charge
@@ -861,17 +861,13 @@ private fun StarsRow(p: Palette, stars: Int, size: Int = 14) {
     }
 }
 
-private fun difficultyLabelFor(level: Int): String = when (levelTypeFor(level)) {
-    LevelType.GOD -> "Super Hard"
-    LevelType.BOSS -> "Hard"
-    LevelType.TUTORIAL -> "Tutorial"
-    LevelType.NORMAL -> when {
-        level <= 30 -> "Easy"
-        level <= 70 -> "Medium"
-        level <= 150 -> "Hard"
-        level <= 300 -> "Expert"
-        else -> "Master"
-    }
+private fun difficultyLabelFor(level: Int): String = when {
+    // v0.4.0 ramp tiers from Level 32 (Hard/Expert/Master/Legend).
+    level >= Difficulty.RAMP_START -> Difficulty.tierLabel(level)
+    levelTypeFor(level) == LevelType.GOD -> "Super Hard"
+    levelTypeFor(level) == LevelType.BOSS -> "Hard"
+    levelTypeFor(level) == LevelType.TUTORIAL -> "Tutorial"
+    else -> "Easy"
 }
 
 
@@ -1680,8 +1676,11 @@ private enum class GameStatus { PLAYING, WON, GAME_OVER, DEADLOCKED }
 
 private class GameSession(val level: Level) {
     var remaining by mutableStateOf(level.arrows.indices.toSet())
-    var dots by mutableStateOf(level.orphanDots.associateBy { it.cell })
-    var lives by mutableIntStateOf(3)
+    // v0.4.0 ramp: extra blue deflectors + locked arrows (32+).
+    var dots by mutableStateOf(Difficulty.dotsFor(level))
+    val locks: Map<Int, Cell> = Difficulty.locksFor(level.number)
+    val maxLives: Int = Difficulty.heartsFor(level.number)
+    var lives by mutableIntStateOf(maxLives)
     var livesLost by mutableIntStateOf(0)
     var moves by mutableIntStateOf(0)
     var sliding by mutableStateOf<Map<Int, ExitInfo>>(emptyMap())
@@ -1693,7 +1692,7 @@ private class GameSession(val level: Level) {
     var status by mutableStateOf(GameStatus.PLAYING)
     var gameOverReason by mutableStateOf("")
     var paused by mutableStateOf(false)
-    var timeLeft by mutableIntStateOf(timerSecondsFor(level.number, level.arrows.size))
+    var timeLeft by mutableIntStateOf(Difficulty.timerSecondsFor(level.number, level.arrows.size))
     val totalTime: Int = timeLeft
     var winStars by mutableIntStateOf(0)
     var winScore by mutableIntStateOf(0)
@@ -1786,7 +1785,7 @@ private fun GameScreen(
                 session.status = GameStatus.WON
             }
             session.sliding.isEmpty() &&
-                GameLogic.isDeadlocked(level, session.remaining, session.dots) -> {
+                GameLogic.isDeadlocked(level, session.remaining, session.dots, locks = session.locks) -> {
                 session.status = GameStatus.DEADLOCKED
                 vibrate()
             }
@@ -1800,7 +1799,7 @@ private fun GameScreen(
         session.moves++
         val outcome = GameLogic.tapOutcome(
             level, session.remaining, session.dots, index,
-            sliding = session.sliding.keys
+            sliding = session.sliding.keys, locks = session.locks
         )
         if (outcome == null) {
             // Blocked: shake red, lose one life. Only the tapped arrow.
@@ -1911,12 +1910,15 @@ private fun GameScreen(
 
     fun useHint() {
         if (session.status != GameStatus.PLAYING || session.paused) return
+        val hintCost = Difficulty.hintCostFor(level.number)
+        if (hintCost < 0) { audio.daaang(); return } // God: no hint
         // Re-tap while a hint is already highlighted: no double charge.
         if (session.hintIndex != null) return
         val target = GameLogic.hint(
-            level, session.remaining, session.dots, sliding = session.sliding.keys
+            level, session.remaining, session.dots,
+            sliding = session.sliding.keys, locks = session.locks
         ) ?: return // no movable arrow: never charge
-        when (store.chargeHint()) {
+        when (store.chargeHint(hintCost)) {
             Economy.HintCharge.NOT_ENOUGH_COINS -> {
                 audio.daaang()
                 showNotEnoughCoins = true
@@ -1984,7 +1986,7 @@ private fun GameScreen(
                 // + "God 17 • Legend • 67 arrows left") and ran under the
                 // coin pill, truncating. Short subtitle always fits.
                 Text(
-                    "${level.difficultyLabel} • ${session.remaining.size - session.sliding.size} arrows left",
+                    "${difficultyLabelFor(level.number)} • ${session.remaining.size - session.sliding.size} arrows left",
                     color = p.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
@@ -2004,7 +2006,7 @@ private fun GameScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row {
-                repeat(3) { i ->
+                repeat(session.maxLives) { i ->
                     Text(
                         if (i < session.lives) "♥" else "♡",
                         color = if (i < session.lives) BlockedRed else p.heartEmpty,
@@ -2065,7 +2067,7 @@ private fun GameScreen(
         // v0.3.9 legend: plain gold coin vs blue deflector coin were
         // too easy to confuse (user circled deflectors on Level 22).
         // Shown whenever the level has deflectors; pinch hint stays.
-        if (level.orphanDots.any { it.deflectTo != null }) {
+        if (session.dots.values.any { it.deflectTo != null } || session.locks.isNotEmpty()) {
             Row(
                 Modifier.align(Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2080,7 +2082,9 @@ private fun GameScreen(
                 )
                 LegendCoin(deflector = true)
                 Text(
-                    " = turns arrow that way   •   pinch to zoom",
+                    if (session.locks.isNotEmpty())
+                        " = turns arrow  •  🔒 locked until 🔑 coin collected"
+                    else " = turns arrow that way   •   pinch to zoom",
                     color = p.textSecondary, fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                     maxLines = 1, softWrap = false
@@ -2101,8 +2105,11 @@ private fun GameScreen(
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = p.surface)
             ) {
                 Text(
-                    if (store.freeHints > 0) "💡 HINT x${store.freeHints} FREE"
-                    else "💡 HINT ${Economy.HINT_COST_COINS} coin",
+                    when {
+                        Difficulty.hintCostFor(level.number) < 0 -> "🚫 NO HINT — GOD"
+                        store.freeHints > 0 -> "💡 HINT x${store.freeHints} FREE"
+                        else -> "💡 HINT ${Difficulty.hintCostFor(level.number)} coin"
+                    },
                     color = p.text, fontSize = 15.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Bold, fontFamily = GameFont)
             }
@@ -2128,7 +2135,7 @@ private fun GameScreen(
             title = { Text("🪙 Not enough coins", fontFamily = GameFont, fontWeight = FontWeight.Black) },
             text = {
                 Text(
-                    "A hint costs ${Economy.HINT_COST_COINS} coins. You have ${store.coins} coins.\n" +
+                    "A hint costs ${Difficulty.hintCostFor(level.number)} coins. You have ${store.coins} coins.\n" +
                         "Collect board coins while playing (+${Economy.BOARD_COIN_VALUE} each), " +
                         "or watch an ad for +${Economy.REWARDED_AD_COINS} coins.\n" +
                         "Blue arrow coins turn a sliding arrow in the arrow's direction.",
@@ -2666,6 +2673,19 @@ private fun Board(
                             cellPx * 0.09f, c
                         )
                     }
+                    // v0.4.0 key coin: collecting it unlocks padlocked arrows.
+                    if (collectPulse == 0f && cell in session.locks.values) {
+                        val kr = cellPx * 0.30f
+                        drawCircle(Color(0xFF8E24AA), kr, c,
+                            style = Stroke(width = cellPx * 0.07f))
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "🔑", c.x, c.y + cellPx * 0.22f,
+                            android.graphics.Paint().apply {
+                                textSize = cellPx * 0.58f
+                                textAlign = android.graphics.Paint.Align.CENTER
+                            }
+                        )
+                    }
                     if (collectPulse > 0f) {
                         // sparkle burst
                         val r = cellPx * 0.34f * scaleFx
@@ -2725,7 +2745,12 @@ private fun Board(
                     }
 
                     val isBlocked = idx in session.blocked
-                    val baseColor = if (isBlocked) BlockedRed else p.arrow
+                    val isLocked = session.locks[idx]?.let { it in session.dots } == true
+                    val baseColor = when {
+                        isBlocked -> BlockedRed
+                        isLocked -> Color(0xFF8E24AA)
+                        else -> p.arrow
+                    }
                     val shakeOffset = if (isBlocked) {
                         val v = Offset(arrow.dir.dc.toFloat(), arrow.dir.dr.toFloat())
                         v * (sin(shakePhase * Math.PI.toFloat() * 5f) *
@@ -2741,6 +2766,15 @@ private fun Board(
                         )
                     }
                     drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
+                    if (isLocked && pts.isNotEmpty()) {
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "🔒", pts.first().x, pts.first().y + cellPx * 0.24f,
+                            android.graphics.Paint().apply {
+                                textSize = cellPx * 0.66f
+                                textAlign = android.graphics.Paint.Align.CENTER
+                            }
+                        )
+                    }
                 }
                 } // withTransform (frame clip + zoom/pan)
             }
