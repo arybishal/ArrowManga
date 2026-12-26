@@ -8,8 +8,8 @@ object Economy {
     const val REWARDED_AD_COINS = 100
     /** Board coin touched by a sliding arrow. */
     const val BOARD_COIN_VALUE = 1
-    /** Flat bonus for completing a level (first completion only). */
-    const val LEVEL_COMPLETE_COINS = 10
+    // v0.3.10 (user order): completing a level pays NO coins.
+    // Only board coins collected during play are earned.
 
     enum class HintCharge { FREE, PAID, NOT_ENOUGH_COINS }
 
@@ -36,19 +36,19 @@ object Economy {
 
     data class WinReward(
         val collectedCoins: Int,
-        val levelBonus: Int,
         /** Coins actually banked into the persistent balance. */
         val bankedCoins: Int,
         val firstCompletion: Boolean
     )
 
     /**
-     * Board coins + flat +10 bank only on first completion; replays
-     * bank 0 (anti-farming). Pure logic, unit-tested.
+     * ONLY board coins collected during play bank, and only on first
+     * completion; replays bank 0 (anti-farming). Level completion
+     * itself pays nothing (v0.3.10). Pure logic, unit-tested.
      */
     fun winReward(collectedCoins: Int, firstCompletion: Boolean): WinReward {
         val collected = collectedCoins.coerceAtLeast(0)
-        val banked = if (firstCompletion) collected + LEVEL_COMPLETE_COINS else 0
-        return WinReward(collected, LEVEL_COMPLETE_COINS, banked, firstCompletion)
+        val banked = if (firstCompletion) collected else 0
+        return WinReward(collected, banked, firstCompletion)
     }
 }

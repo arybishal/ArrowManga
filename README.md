@@ -62,8 +62,9 @@ uninstall-free.
 
 - 5 free hints for every player (granted once, incl. upgrades), then
   1 hint = 100 coins. Each board coin an arrow touches collects
-  +1 coin and completing a level pays a flat +10 coins — banked
-  only on first completion (replays bank 0, anti-farming).
+  +1 coin — those collected coins are the ONLY level earnings
+  (completing a level pays no bonus, v0.3.10), banked only on
+  first completion (replays bank 0, anti-farming).
 - Rewarded ad = +100 coins, granted only on the reward callback.
 - **AdMob (real IDs since v0.3.1):** Google Mobile Ads SDK integrated.
   App ID `ca-app-pub-7157236073951823~9173729424` (manifest meta-data +

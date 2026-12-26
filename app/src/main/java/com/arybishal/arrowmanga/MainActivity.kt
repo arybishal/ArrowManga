@@ -14,6 +14,8 @@ import android.media.MediaPlayer
 import android.media.SoundPool
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.WindowManager
@@ -263,8 +265,9 @@ private class Store(context: Context) {
     /**
      * Records a win; returns (stars, score, coin reward). Score is
      * unchanged, but coins are NOT the score anymore (2026-12-22):
-     * collected board coins (+1 each) + flat +10 level bonus bank
-     * only on first completion; replays bank 0.
+     * ONLY collected board coins (+1 each) bank, only on first
+     * completion; replays bank 0. Completing a level pays no
+     * bonus coins (v0.3.10 user order).
      */
     fun recordComplete(
         level: Int, livesLost: Int, livesRemaining: Int, collectedCoins: Int
@@ -333,7 +336,7 @@ private class Store(context: Context) {
 private class Audio(context: Context) {
     private val appContext = context.applicationContext
     private val pool = SoundPool.Builder()
-        .setMaxStreams(6)
+        .setMaxStreams(10)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_GAME)
@@ -350,6 +353,7 @@ private class Audio(context: Context) {
     private var pauseResumeId = 0
     private var levelStartId = 0
     private var music: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     var soundOn = true
     var musicOn = true
     var musicVolume = AudioVolume.DEFAULT_MUSIC_PERCENT
@@ -405,33 +409,125 @@ private class Audio(context: Context) {
     /** Level start (user-supplied level_start.mp3). */
     fun levelStart() = play(levelStartId, 0.9f, 2)
 
-    /** Apply music slider live to the playing BGM. */
-    fun applyMusicVolume() {
-        val v = AudioVolume.musicGain(musicVolume)
-        runCatching { music?.setVolume(v, v) }
+    // ---- BGM engine (v0.3.10: continuous music) ----
+    // SFX never pause the music. Winner/game-over jingles only duck
+    // the volume, restored by a Handler owned by this Audio object
+    // (app-root lifetime), so dismissing a dialog fast / next level /
+    // restart can no longer cancel the restore — that cancelled
+    // Compose delay was why music sometimes stopped for good.
+    // Music pauses only for toggle-off, app background, or an ad.
+    private var foreground = true
+    private var adShowing = false
+    private var ducked = false
+    private var released = false
+    private val unduck = Runnable {
+        ducked = false
+        applyMusicVolume()
     }
-
-    fun startMusic() {
-        if (!musicOn) return
-        runCatching {
-            if (music == null) {
-                val afd = appContext.assets.openFd("audio/bgm_cruising.mp3")
-                music = MediaPlayer().apply {
-                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                    afd.close()
-                    isLooping = true
-                    val v = AudioVolume.musicGain(musicVolume)
-                    setVolume(v, v) // slider-controlled, default under SFX
-                    prepare()
-                }
+    // Watchdog: if the player died/stopped unexpectedly (error state,
+    // focus loss, OEM quirk) while music should be playing, restart
+    // it. Cheap 2s tick, main thread, no-op when already playing.
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (released) return
+            if (MusicPolicy.shouldPlay(musicOn, foreground, adShowing)) {
+                val playing = runCatching { music?.isPlaying == true }.getOrDefault(false)
+                if (!playing) startMusicInternal()
             }
-            if (music?.isPlaying != true) music?.start()
+            mainHandler.postDelayed(this, 2000)
         }
     }
 
-    fun pauseMusic() { runCatching { if (music?.isPlaying == true) music?.pause() } }
+    /** Apply music slider (+ duck state) live to the playing BGM. */
+    fun applyMusicVolume() {
+        val v = MusicPolicy.gain(musicVolume, ducked)
+        runCatching { music?.setVolume(v, v) }
+    }
+
+    private fun createMusic(): MediaPlayer? = runCatching {
+        val afd = appContext.assets.openFd("audio/bgm_cruising.mp3")
+        MediaPlayer().apply {
+            setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            afd.close()
+            isLooping = true
+            val v = MusicPolicy.gain(musicVolume, ducked)
+            setVolume(v, v)
+            // Error/completion (looping should prevent completion):
+            // drop the broken player; watchdog recreates it.
+            setOnErrorListener { mp, _, _ ->
+                runCatching { mp.release() }
+                if (music === mp) music = null
+                true
+            }
+            setOnCompletionListener { mp ->
+                if (MusicPolicy.shouldPlay(musicOn, foreground, adShowing)) {
+                    runCatching { mp.seekTo(0); mp.start() }
+                }
+            }
+            prepare()
+        }
+    }.getOrNull()
+
+    private fun startMusicInternal() {
+        if (released) return
+        if (music == null) music = createMusic()
+        val mp = music ?: return
+        val started = runCatching {
+            if (!mp.isPlaying) mp.start()
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            // Player in a bad state: recreate once, watchdog retries.
+            runCatching { mp.release() }
+            music = createMusic()
+            runCatching { music?.start() }
+        }
+        applyMusicVolume()
+    }
+
+    /** Reconcile actual playback with MusicPolicy. Safe to call often. */
+    private var watchdogStarted = false
+    fun refreshMusic() {
+        if (released) return
+        if (!watchdogStarted) {
+            watchdogStarted = true
+            mainHandler.postDelayed(watchdog, 2000)
+        }
+        if (MusicPolicy.shouldPlay(musicOn, foreground, adShowing)) {
+            startMusicInternal()
+        } else {
+            runCatching { if (music?.isPlaying == true) music?.pause() }
+        }
+    }
+
+    fun startMusic() = refreshMusic()
+
+    fun setForeground(value: Boolean) {
+        foreground = value
+        refreshMusic()
+    }
+
+    fun setAdShowing(value: Boolean) {
+        adShowing = value
+        refreshMusic()
+    }
+
+    /**
+     * Duck BGM volume under a jingle for [durationMs], then restore.
+     * Music keeps playing throughout; restore is Handler-guaranteed
+     * even if the dialog is dismissed immediately.
+     */
+    fun duckMusic(durationMs: Long) {
+        ducked = true
+        applyMusicVolume()
+        mainHandler.removeCallbacks(unduck)
+        mainHandler.postDelayed(unduck, durationMs)
+    }
 
     fun release() {
+        released = true
+        mainHandler.removeCallbacks(unduck)
+        mainHandler.removeCallbacks(watchdog)
         runCatching { music?.release() }; music = null
         runCatching { pool.release() }
     }
@@ -519,11 +615,11 @@ private fun ArrowMangaApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, store.musicOn) {
         audio.musicOn = store.musicOn
-        if (store.musicOn) audio.startMusic() else audio.pauseMusic()
+        audio.refreshMusic()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> if (store.musicOn) audio.startMusic()
-                Lifecycle.Event.ON_PAUSE -> audio.pauseMusic()
+                Lifecycle.Event.ON_RESUME -> audio.setForeground(true)
+                Lifecycle.Event.ON_PAUSE -> audio.setForeground(false)
                 else -> Unit
             }
         }
@@ -1147,8 +1243,8 @@ private fun showRewardedAd(
     if (activity == null) { onMessage("Ad unavailable right now."); return }
     RewardedAds.show(
         activity = activity,
-        onAdShowing = { audio.pauseMusic() },
-        onAdClosed = { if (audio.musicOn) audio.startMusic() },
+        onAdShowing = { audio.setAdShowing(true) },
+        onAdClosed = { audio.setAdShowing(false) },
         onReward = {
             store.addCoins(Economy.REWARDED_AD_COINS)
             audio.swoosh()
@@ -1854,19 +1950,19 @@ private fun GameScreen(
         }
     }
 
-    // Win / game-over jingles: once when the dialog state is entered,
-    // BGM ducks (pauses) briefly, then resumes per settings.
+    // Win / game-over jingles overlay the BGM: music keeps playing,
+    // volume ducks briefly and is restored by Audio's own Handler
+    // (v0.3.10 — the old pause + delay-resume here was cancelled by
+    // leaving the dialog fast, stopping music for good).
     LaunchedEffect(session.status) {
         when (session.status) {
             GameStatus.WON -> {
-                audio.pauseMusic(); audio.winner()
-                delay(3400); if (audio.musicOn) audio.startMusic()
+                audio.duckMusic(3400); audio.winner()
             }
             GameStatus.GAME_OVER -> {
                 session.streakLost = store.winStreak
                 store.recordLoss()
-                audio.pauseMusic(); audio.gameOver()
-                delay(1300); if (audio.musicOn) audio.startMusic()
+                audio.duckMusic(1300); audio.gameOver()
             }
             else -> {}
         }
@@ -2033,9 +2129,8 @@ private fun GameScreen(
             text = {
                 Text(
                     "A hint costs ${Economy.HINT_COST_COINS} coins. You have ${store.coins} coins.\n" +
-                        "Collect board coins (+${Economy.BOARD_COIN_VALUE} each), finish a level " +
-                        "for +${Economy.LEVEL_COMPLETE_COINS} coins, or watch an ad for " +
-                        "+${Economy.REWARDED_AD_COINS} coins.\n" +
+                        "Collect board coins while playing (+${Economy.BOARD_COIN_VALUE} each), " +
+                        "or watch an ad for +${Economy.REWARDED_AD_COINS} coins.\n" +
                         "Blue arrow coins turn a sliding arrow in the arrow's direction.",
                     fontFamily = GameFont
                 )
@@ -2113,8 +2208,8 @@ private fun GameScreen(
                 activity = activity,
                 winsSinceLastAd = store.winsSinceInterstitial,
                 lastShownMs = store.lastInterstitialMs,
-                onAdShowing = { audio.pauseMusic() },
-                onAdClosed = { if (audio.musicOn) audio.startMusic() },
+                onAdShowing = { audio.setAdShowing(true) },
+                onAdClosed = { audio.setAdShowing(false) },
                 proceed = action
             )
             if (shown) store.markInterstitialShown()
@@ -2144,9 +2239,6 @@ private fun GameScreen(
                     ) {
                         if (r.firstCompletion) {
                             Text("🪙 Coins collected  +${r.collectedCoins}",
-                                color = p.text, fontFamily = GameFont,
-                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("🎉 Level complete  +${r.levelBonus}",
                                 color = p.text, fontFamily = GameFont,
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text("TOTAL  +${r.bankedCoins} coins",

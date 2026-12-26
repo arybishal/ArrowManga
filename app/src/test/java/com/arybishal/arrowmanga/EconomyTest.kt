@@ -23,16 +23,14 @@ class EconomyTest {
         // One rewarded ad = one hint.
         assertEquals(Economy.HINT_COST_COINS, Economy.REWARDED_AD_COINS)
         assertEquals(1, Economy.BOARD_COIN_VALUE)
-        assertEquals(10, Economy.LEVEL_COMPLETE_COINS)
     }
 
-    @Test fun winBanksCollectedPlusFlat10OnFirstCompletion() {
+    @Test fun winBanksOnlyCollectedCoinsOnFirstCompletion() {
         val r = Economy.winReward(collectedCoins = 7, firstCompletion = true)
         assertEquals(7, r.collectedCoins)
-        assertEquals(10, r.levelBonus)
-        assertEquals(17, r.bankedCoins)
-        // No board coins: still exactly +10.
-        assertEquals(10, Economy.winReward(0, true).bankedCoins)
+        assertEquals(7, r.bankedCoins)
+        // Level completion itself pays nothing (v0.3.10).
+        assertEquals(0, Economy.winReward(0, true).bankedCoins)
     }
     @Test fun replayBanksNothing() {
         val r = Economy.winReward(collectedCoins = 12, firstCompletion = false)
