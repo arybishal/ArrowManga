@@ -80,35 +80,100 @@ object Difficulty {
         return if (legacy > 0) minOf(legacy, ramp) else ramp
     }
 
-    fun modsFor(level: Int): RampMod? =
-        if (level < RAMP_START) null else RAMP_MODS[level]
+    /**
+     * v0.4.2 early mechanics (user): deflectors from Level 5,
+     * key+lock from Level 10. Levels 1-4 stay plain tutorial;
+     * 5-31 use EARLY_MODS, 32+ the ramp (counts preserved).
+     */
+    fun modsFor(level: Int): RampMod? = when {
+        level < 5 -> null
+        level < RAMP_START -> EARLY_MODS[level]
+        else -> RAMP_MODS[level]
+    }
 
     /**
-     * Level dots with ramp deflectors applied + v0.4.1 coin cap
-     * (user: too many coins, max 10-15 per level). At most
-     * [MAX_COINS] dots are collectible coins (gold ring, +1): the
-     * precomputed COIN_CELLS (key coins + coins on the known
-     * solution route, so every coin is collectible in one correct
-     * playthrough). Other plain coins are removed (subtle mask dot
-     * remains); other deflectors keep their turn mechanic but are
-     * not coins (blue disc, no gold ring, no +1). Lock/key and
-     * deflector mechanics are unchanged.
+     * v0.4.2 arrow coins (user: level sakida ni coin baki rahyo —
+     * coins were still left on the board at level end; extra coins
+     * must not sit there). Scattered plain board coins are REMOVED.
+     * Collectible coins now ride ON selected arrows as a gold badge:
+     * when that arrow exits, the coin collects +1. Every arrow must
+     * exit to win, so in ANY valid order every coin is collected
+     * and zero coins remain at level end.
+     *
+     * Total collectible per level (user final: max 10-15): normal
+     * ~10, Boss 12, God 15, never above [MAX_COINS]. Key coins are
+     * counted in the total (a key must be collected to unlock its
+     * arrow, so it is guaranteed too); arrow-badge coins fill the
+     * remainder. Blue deflector discs are NOT coins anymore (no
+     * gold ring, no +1) — only their turn mechanic remains.
+     * Lock/key and deflector mechanics are unchanged.
      */
     const val MAX_COINS = 15
 
+    /** Total collectible coins targeted for [level] (keys included). */
+    fun coinTargetFor(level: Int): Int = when (levelTypeFor(level)) {
+        LevelType.GOD -> 15
+        LevelType.BOSS -> 12
+        else -> 10
+    }
+
+    /**
+     * Arrow indices carrying a coin badge, spread over the board
+     * (greedy max-min distance between arrow heads, deterministic).
+     * Locked arrows are avoided while enough others exist so the
+     * badge never hides under a padlock.
+     */
+    fun coinArrowsFor(level: Level): Set<Int> {
+        val keyCount = locksFor(level.number).values.toSet().size
+        val need = (coinTargetFor(level.number) - keyCount).coerceAtLeast(0)
+        if (need == 0 || level.arrows.isEmpty()) return emptySet()
+        val locked = locksFor(level.number).keys
+        var candidates = level.arrows.map { it.index }.filter { it !in locked }
+        if (candidates.size < need) candidates = level.arrows.map { it.index }
+        val heads = level.arrows.associate { it.index to it.head }
+        // Start from the candidate nearest the board centroid.
+        val cr = candidates.sumOf { heads.getValue(it).row }.toDouble() / candidates.size
+        val cc = candidates.sumOf { heads.getValue(it).col }.toDouble() / candidates.size
+        fun dist2(a: Cell, b: Cell): Int {
+            val dr = a.row - b.row; val dc = a.col - b.col
+            return dr * dr + dc * dc
+        }
+        val selected = mutableListOf(
+            candidates.minWithOrNull(
+                compareBy<Int> {
+                    val h = heads.getValue(it)
+                    (h.row - cr) * (h.row - cr) + (h.col - cc) * (h.col - cc)
+                }.thenBy { it }
+            )!!
+        )
+        while (selected.size < minOf(need, candidates.size)) {
+            val next = candidates.filter { it !in selected }.maxWithOrNull(
+                compareBy<Int> { cand ->
+                    selected.minOf { dist2(heads.getValue(cand), heads.getValue(it)) }
+                }.thenBy { -it }
+            ) ?: break
+            selected += next
+        }
+        return selected.toSet()
+    }
+
+    /**
+     * Level dots with ramp deflectors applied. Only deflector discs
+     * (blue, not coins) and key coins (collectible, guaranteed:
+     * locked arrows cannot exit until the key is consumed) remain
+     * on the board — no scattered plain coins.
+     */
     fun dotsFor(level: Level): Map<Cell, OrphanDot> {
-        val coins = COIN_CELLS[level.number] ?: emptySet()
         val dots = LinkedHashMap<Cell, OrphanDot>()
         for (dot in level.orphanDots) {
-            val isCoin = dot.cell in coins
-            if (dot.deflectTo == null && !isCoin) continue // plain non-coin: removed
-            dots[dot.cell] = dot.copy(collectible = isCoin)
+            if (dot.deflectTo == null) continue // plain coin: removed (v0.4.2)
+            dots[dot.cell] = dot.copy(collectible = false)
         }
         modsFor(level.number)?.deflectors?.forEach { d ->
             val cell = Cell(d.row, d.col)
-            dots[cell] = OrphanDot(cell, d.dirIndex, collectible = cell in coins)
+            dots[cell] = OrphanDot(cell, d.dirIndex, collectible = false)
         }
-        // Key coins must stay collectible/visible even if data drifts.
+        // Key coins stay collectible/visible (counted in the cap).
         locksFor(level.number).values.forEach { cell ->
             val cur = dots[cell]
             dots[cell] = cur?.copy(collectible = true) ?: OrphanDot(cell, 4, collectible = true)

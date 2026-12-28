@@ -1867,7 +1867,14 @@ private class GameSession(val level: Level) {
     // Pending until the level is completed; restart/lose/quit loses
     // them (new session / never banked).
     var collectedCoinCells by mutableStateOf<Set<Cell>>(emptySet())
-    val pendingCoins: Int get() = collectedCoinCells.size * Economy.BOARD_COIN_VALUE
+    // v0.4.2 arrow coins: gold badge ON selected arrows; collects
+    // when that arrow exits. Every arrow exits to win, so zero
+    // coins can remain at level end in any valid order.
+    val coinArrows: Set<Int> = Difficulty.coinArrowsFor(level)
+    var collectedCoinArrows by mutableStateOf<Set<Int>>(emptySet())
+    val pendingCoins: Int
+        get() = (collectedCoinCells.size + collectedCoinArrows.size) *
+            Economy.BOARD_COIN_VALUE
     /** Floating "+1" progress per coin cell, 0..1. */
     val coinFloat = mutableStateMapOf<Cell, Float>()
     var recorded = false
@@ -2012,6 +2019,23 @@ private fun GameScreen(
         // Logic consumes immediately (unchanged mechanics); visuals keep
         // the coin until the arrow head reaches it, then collect FX.
         audio.swoosh()
+        // Arrow coin badge: this arrow is exiting, so its coin is
+        // collected (sound + floating +1 at the badge) — guaranteed,
+        // whatever order the player chose.
+        if (index in session.coinArrows && index !in session.collectedCoinArrows) {
+            session.collectedCoinArrows = session.collectedCoinArrows + index
+            val badgeCell = level.arrows[index].path[
+                level.arrows[index].path.size / 2]
+            scope.launch {
+                delay(160)
+                audio.coin()
+                val pulseAnim = Animatable(0f)
+                pulseAnim.animateTo(1f, tween(750)) {
+                    session.coinFloat[badgeCell] = value
+                }
+                session.coinFloat.remove(badgeCell)
+            }
+        }
         val consumed = outcome.flatMap { it.second.consumed }.toSet()
         if (consumed.isNotEmpty()) {
             session.coinFx = session.coinFx +
@@ -2257,37 +2281,32 @@ private fun GameScreen(
                 onTapArrow = ::onTapArrow
             )
         }
-        // v0.3.9 legend: plain gold coin vs blue deflector coin were
-        // too easy to confuse (user circled deflectors on Level 22).
-        // Shown whenever the level has deflectors; pinch hint stays.
-        if (session.dots.values.any { it.deflectTo != null } || session.locks.isNotEmpty()) {
-            Row(
-                Modifier.align(Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                LegendCoin(deflector = false)
-                Text(
-                    " = +${Economy.BOARD_COIN_VALUE}   ",
-                    color = p.textSecondary, fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
-                    maxLines = 1, softWrap = false
-                )
+        // Legend (v0.4.2): coins ride on arrows and collect when
+        // the arrow exits; blue discs only turn arrows. Shown on
+        // every level so the badge is never a mystery.
+        Row(
+            Modifier.align(Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            LegendCoin(deflector = false)
+            Text(
+                " on arrow = +${Economy.BOARD_COIN_VALUE} on exit   ",
+                color = p.textSecondary, fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
+                maxLines = 1, softWrap = false
+            )
+            if (session.dots.values.any { it.deflectTo != null }) {
                 LegendCoin(deflector = true)
                 Text(
                     if (session.locks.isNotEmpty())
-                        " gold ring = +1 coin  •  🔒 locked until 🔑 collected"
-                    else " gold ring = +1 coin, blue = turns arrow",
+                        " turns arrow  •  🔒 unlock with 🔑"
+                    else " turns arrow",
                     color = p.textSecondary, fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                     maxLines = 1, softWrap = false
                 )
             }
-        } else {
-            Text(
-                "Pinch to zoom • drag to pan", color = p.textSecondary, fontSize = 11.sp,
-                fontFamily = GameFont, modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2329,9 +2348,9 @@ private fun GameScreen(
             text = {
                 Text(
                     "A hint costs ${Difficulty.hintCostFor(level.number)} coins. You have ${store.coins} coins.\n" +
-                        "Collect board coins while playing (+${Economy.BOARD_COIN_VALUE} each), " +
+                        "Coins ride on arrows — exit a coin arrow to collect (+${Economy.BOARD_COIN_VALUE} each), " +
                         "or watch an ad for +${Economy.REWARDED_AD_COINS} coins.\n" +
-                        "Blue arrow coins turn a sliding arrow in the arrow's direction.",
+                        "Blue arrow discs turn a sliding arrow in the disc's direction.",
                     fontFamily = GameFont
                 )
             },
@@ -2593,10 +2612,9 @@ private fun LegendCoin(deflector: Boolean) {
         val c = center
         val r = size.minDimension / 2f
         if (deflector) {
-            drawCircle(Color(0xFFF6C90E), r, c)
-            drawCircle(Color(0xFFB8860B), r, c, style = Stroke(width = r * 0.16f))
-            drawCircle(DeflectorBlue, r * 0.78f, c)
-            drawCircle(DeflectorBlueDark, r * 0.78f, c, style = Stroke(width = r * 0.10f))
+            // v0.4.2: blue disc only — not a coin, no gold ring.
+            drawCircle(DeflectorBlue, r, c)
+            drawCircle(DeflectorBlueDark, r, c, style = Stroke(width = r * 0.10f))
             // Thick white up-arrow, same proportions as the board.
             drawLine(
                 Color.White, c + Offset(0f, r * 0.42f), c + Offset(0f, -r * 0.18f),
@@ -2793,15 +2811,12 @@ private fun Board(
                     )
                 }
 
-                // Board coins (v0.3.9 clarity fix — user circled the
-                // deflectors on Level 22: the tiny blue tick inside a
-                // gold coin was unreadable next to plain coins):
-                //  - plain coin = gold collect coin (+1), as before;
-                //  - deflector = big electric-blue disc, thick WHITE
-                //    direction arrow, gold outer ring (still +1),
-                //    soft pulsing glow ring so it stands out.
-                // Collect FX coins scale-pulse, sparkle and fade after
-                // the arrow reaches them. Mechanics unchanged.
+                // Board dots (v0.4.2): scattered plain coins are
+                // GONE (user: coins were left on the board at level
+                // end). Only blue deflector discs (thick WHITE
+                // direction arrow, pulsing glow, NOT coins) and key
+                // coins remain; collectible coins ride on arrows
+                // (badge drawn with the arrow below).
                 for ((cell, dot) in session.dots + session.coinFx) {
                     val c = centerOf(cell)
                     val dir = dot.deflectTo
@@ -2820,9 +2835,9 @@ private fun Board(
                                 style = Stroke(width = cellPx * 0.055f)
                             )
                         }
-                        // Gold outer ring = collectible coin (+1).
-                        // No ring (v0.4.1 coin cap) = turns the arrow
-                        // only, not a coin.
+                        // Gold outer ring only on a key coin that
+                        // sits on a deflector cell (collectible);
+                        // plain deflectors have no ring, not coins.
                         if (dot.collectible) {
                             drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
                             drawCircle(
@@ -2979,6 +2994,29 @@ private fun Board(
                         )
                     }
                     drawArrowShape(pts, headVec, cellPx, baseColor, widthScale = 1f)
+                    // v0.4.2 coin badge ON the arrow (mid-body): gold
+                    // coin that travels with the arrow and collects
+                    // as it exits — zero coins left at level end.
+                    if (idx in session.coinArrows &&
+                        idx !in session.collectedCoinArrows && pts.isNotEmpty()
+                    ) {
+                        val bc = pts[pts.size / 2]
+                        val br = cellPx * 0.30f
+                        drawCircle(Color(0xFFF6C90E), br, bc)
+                        drawCircle(
+                            Color(0xFFB8860B), br, bc,
+                            style = Stroke(width = cellPx * 0.06f)
+                        )
+                        drawCircle(
+                            Color(0xFFFFE082), br * 0.68f, bc,
+                            style = Stroke(width = cellPx * 0.045f)
+                        )
+                        drawCircle(
+                            Color.White.copy(alpha = 0.75f),
+                            br * 0.20f, bc + Offset(-br * 0.35f, -br * 0.35f)
+                        )
+                        drawCircle(Color(0xFFB8860B), cellPx * 0.08f, bc)
+                    }
                     if (isLocked && pts.isNotEmpty()) {
                         drawContext.canvas.nativeCanvas.drawText(
                             "🔒", pts.first().x, pts.first().y + cellPx * 0.24f,

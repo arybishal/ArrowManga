@@ -9,8 +9,22 @@ package com.arybishal.arrowmanga
  * known greedy-solver solution exactly (see Difficulty.kt) and are
  * re-verified by DifficultyTest on every build.
  */
-internal val RAMP_MODS: Map<Int, RampMod> by lazy {
-    RAMP_DATA.lineSequence().filter { it.isNotBlank() }.associate { line ->
+internal val RAMP_MODS: Map<Int, RampMod> by lazy { parseMods(RAMP_DATA) }
+
+/**
+ * GENERATED offline (v0.4.2 early mechanics, user: deflector from
+ * Level 5, key+lock from Level 10). Same encoding as RAMP_DATA,
+ * levels 5-31: extra blue deflectors so EVERY level >= 5 has
+ * deflectors (3 at 5-9, 4 at 10-19, 6 at 20-31 total incl. base),
+ * locked arrows + key coins so EVERY level >= 10 has locks
+ * (1 at 10-14, 2 at 15-24, 3 at 25-31). Placements preserve a
+ * known solver solution (key consumed before its lock must exit);
+ * re-verified by DifficultyTest on every build.
+ */
+internal val EARLY_MODS: Map<Int, RampMod> by lazy { parseMods(EARLY_DATA) }
+
+private fun parseMods(data: String): Map<Int, RampMod> =
+    data.lineSequence().filter { it.isNotBlank() }.associate { line ->
         val (level, rest) = line.split(":", limit = 2)
         val (defl, locks) = rest.split("|", limit = 2)
         level.toInt() to RampMod(
@@ -24,7 +38,6 @@ internal val RAMP_MODS: Map<Int, RampMod> by lazy {
             }
         )
     }
-}
 
 private const val RAMP_DATA = """
 32:0,15,3;13,12,1;14,10,2;12,8,2|60,24,9;59,4,14;58,10,4
@@ -496,4 +509,34 @@ private const val RAMP_DATA = """
 498:9,15,2;7,14,0;0,10,0;34,23,3;21,19,3;13,26,3;31,5,2;34,14,2;9,12,2;26,28,1|106,7,25;119,31,5;118,0,10;117,31,5;114,31,5
 499:0,5,2;34,5,1;30,26,1;32,22,1;21,28,1;12,9,2;31,18,3;32,26,1;17,27,3;21,18,1|123,34,5;122,25,5;121,10,5;119,6,8;118,0,9;117,30,26
 500:2,34,3;5,34,0;38,5,1;19,38,0;12,8,0;19,8,2;17,16,0;14,8,0;14,6,0;3,16,0;17,8,0;36,23,3;26,33,1;16,19,0|210,38,5;204,2,34;198,28,9;131,36,23;216,3,16;214,19,38;213,38,5;212,38,5
+"""
+
+private const val EARLY_DATA = """
+5:13,12,3;2,4,2;9,6,2|
+6:15,2,2;13,2,1;5,5,2|
+7:8,22,3;9,9,0;14,11,2|
+8:6,2,2;0,12,3;16,13,3|
+9:8,3,2;16,5,1;7,5,0|
+10:7,5,2;15,17,3;18,8,1;11,11,2|45,7,12
+11:11,15,3;2,14,3;0,4,2;12,3,2|36,0,15
+12:13,14,3;18,3,2;5,10,0;10,16,3|42,7,12
+13:12,3,2;3,5,2;1,16,3;0,12,0|47,18,15
+14:14,3,2;18,4,2;7,21,0;16,16,3|88,20,4
+15:12,17,3;18,13,1;21,17,1;2,6,0|46,21,13;45,14,4
+16:13,17,3;21,8,1;21,6,1;0,7,0|51,21,5;50,15,6
+17:9,10,2;10,12,0;20,16,1;16,8,2|66,5,9;62,11,13
+18:12,18,3;0,9,0;15,16,1;12,7,2|54,3,10;53,2,6
+19:5,13,0;21,9,1;13,19,3;15,11,1|49,14,11;43,14,10
+20:11,20,3;6,20,3;6,4,2;0,17,0;17,16,1;23,20,3|60,0,6;59,4,9
+21:|73,14,17;72,10,21
+22:|66,20,14;65,13,20
+23:|62,22,12;61,22,11
+24:16,23,3|78,18,18;77,18,17
+25:|49,15,20;48,19,20;47,15,17
+26:|56,24,20;55,18,20;54,12,18
+27:|48,20,19;53,15,17;24,21,15
+28:|72,23,18;71,5,8;69,26,16
+29:|17,3,4;25,0,16;26,0,20
+30:|63,16,11;62,16,10;61,15,11
+31:|65,16,4;64,23,17;62,7,19
 """

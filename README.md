@@ -70,14 +70,21 @@ uninstall-free.
 
 - 5 free hints for every player (granted once, incl. upgrades), then
   1 hint = 100 coins (150 from Level 121, 200 from 251; no hint
-  on God levels from 32). Each board coin an arrow touches collects
+  on God levels from 32). Each coin-badge arrow that exits collects
   +1 coin — those collected coins are the ONLY level earnings
   (completing a level pays no bonus, v0.3.10), banked only on
   first completion (replays bank 0, anti-farming).
-- **Coin cap (v0.4.1):** max 15 collectible coins per level
-  (gold ring = +1), placed on the solution route so all are
-  collectible in one correct playthrough. Blue arrow discs
-  without a gold ring turn the arrow but are not coins.
+- **Arrow coins (v0.4.2):** no scattered board coins (they were
+  left behind at level end). Coins ride ON arrows as a gold badge
+  and collect +1 when that arrow exits, so every coin is
+  collected in any valid order and zero remain at the win.
+  Total per level: normal ~10, Boss 12, God 15 max, key coins
+  included. Blue arrow discs turn the arrow but are not coins.
+- **Early mechanics (v0.4.2):** blue deflectors on every level
+  from Level 5 (3 at 5-9, 4 at 10-19, 6 at 20-31, ramp counts
+  32+), locked arrows + key coins on every level from Level 10
+  (1 at 10-14, 2 at 15-24, 3 at 25-31, ramp counts 32+).
+  Levels 1-4 are plain tutorial. Solver-verified solvable.
 - **Daily Challenge (v0.4.1):** one deterministic level per day
   on Home (Hard/Expert/Master rotating). First-try win = 100
   coins, later-try win = 50, once per day; board coins also bank.

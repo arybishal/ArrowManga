@@ -12,10 +12,10 @@ class DifficultyTest {
     }
 
     @Test fun rampBands() {
-        // Levels 1-31 untouched.
+        // Levels 1-31: hearts/hint/tier untouched by the ramp
+        // (early deflector/lock mechanics are tested separately).
         assertEquals(3, Difficulty.heartsFor(31))
         assertEquals(100, Difficulty.hintCostFor(31))
-        assertNull(Difficulty.modsFor(31))
         assertEquals("", Difficulty.tierLabel(31))
         // Tiers rise with level.
         assertEquals("Hard", Difficulty.tierLabel(32))
@@ -77,7 +77,7 @@ class DifficultyTest {
     }
 
     @Test fun allRampLevelsSolvableWithMods() {
-        // Solver verification: every level 32-500, with extra blue
+        // Solver verification: every level 5-500, with blue
         // deflectors + locked arrows applied, must clear under at
         // least one greedy move-ordering strategy (same strategies
         // as the base-game solvability test). Hard, not impossible.
@@ -89,7 +89,7 @@ class DifficultyTest {
         )
         var lockLevels = 0
         for (level in decoder().decodeAll()) {
-            if (level.number < Difficulty.RAMP_START) continue
+            if (level.number < 5) continue // 1-4 plain tutorial
             val locks = Difficulty.locksFor(level.number)
             if (locks.isNotEmpty()) lockLevels++
             // No dead-end at start, hint available where allowed.
@@ -117,6 +117,48 @@ class DifficultyTest {
             }
             assertTrue("level ${level.number} not solvable with ramp mods", cleared)
         }
-        assertTrue("locks on most ramp levels", lockLevels > 400)
+        assertTrue("locks on most levels 10-500", lockLevels > 420)
+    }
+
+    @Test fun earlyMechanicsCoverage() {
+        // v0.4.2 user: deflector from Level 5, key+lock from
+        // Level 10; 1-4 plain tutorial.
+        val dec = decoder()
+        for (n in 1..500) {
+            val level = dec.decode(n)!!
+            val dots = Difficulty.dotsFor(level)
+            val deflectors = dots.values.count { it.deflectTo != null }
+            val locks = Difficulty.locksFor(n)
+            when {
+                n < 5 -> {
+                    assertNull("level $n must stay plain", Difficulty.modsFor(n))
+                    assertTrue("level $n no locks", locks.isEmpty())
+                }
+                n < 10 -> {
+                    assertTrue("level $n needs deflectors", deflectors >= 3)
+                    assertTrue("level $n no locks before 10", locks.isEmpty())
+                }
+                n < 32 -> {
+                    val minDefl = when { n <= 19 -> 4; else -> 6 }
+                    val minLocks = when { n <= 14 -> 1; n <= 24 -> 2; else -> 3 }
+                    assertTrue("level $n deflectors $deflectors < $minDefl",
+                        deflectors >= minDefl)
+                    assertTrue("level $n locks ${locks.size} < $minLocks",
+                        locks.size >= minLocks)
+                }
+                else -> {
+                    assertTrue("level $n needs deflectors", deflectors > 0)
+                }
+            }
+            if (n >= 10) {
+                // Hint never points at a locked arrow; no start deadlock.
+                val remaining = level.arrows.indices.toSet()
+                assertFalse("level $n deadlocked at start",
+                    GameLogic.isDeadlocked(level, remaining, dots, locks = locks))
+                val hint = GameLogic.hint(level, remaining, dots, locks = locks)
+                assertTrue("level $n hint is locked arrow",
+                    hint == null || hint !in locks.keys)
+            }
+        }
     }
 }
