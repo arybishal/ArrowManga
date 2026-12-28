@@ -95,6 +95,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -974,9 +976,9 @@ private fun difficultyLabelFor(level: Int): String = when {
 @Composable
 private fun ChunkyButton(
     p: Palette, label: String, color: Color, modifier: Modifier = Modifier,
-    textColor: Color = Color.White, fontSize: Int = 18, onClick: () -> Unit
+    textColor: Color = Color.White, fontSize: Int = 18, heightDp: Int = 58, onClick: () -> Unit
 ) {
-    Box(modifier.height(58.dp)) {
+    Box(modifier.height(heightDp.dp)) {
         Box(Modifier.matchParentSize().offset(x = 0.dp, y = 5.dp)
             .background(p.text, RoundedCornerShape(14.dp)))
         Box(
@@ -1429,7 +1431,16 @@ private fun DailyChallengeCard(
     val countdown = if (minsLeft >= 60) "${minsLeft / 60}h ${minsLeft % 60}m"
         else "${minsLeft}m"
     @Suppress("UNUSED_EXPRESSION") tick // recompose for countdown/date roll
-    Box(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Compact sizing so every line + PLAY DAILY fits the space the
+        // home column actually gives the card (user screenshot v0.4.2:
+        // bottom text clipped, button pushed out of the card).
+        val compact = maxHeight < 230.dp
+        val titleSp = if (compact) 20 else 24
+        val dateSp = if (compact) 12 else 14
+        val rewardSp = if (compact) 16 else 18
+        val noteSp = if (compact) 12 else 13
+        val padV = if (compact) 10.dp else 14.dp
         Box(Modifier.matchParentSize().offset(y = 5.dp)
             .background(p.text, RoundedCornerShape(18.dp)))
         Column(
@@ -1438,49 +1449,75 @@ private fun DailyChallengeCard(
                 .background(Brush.verticalGradient(
                     listOf(Color(0xFF7C3AED), Color(0xFF4338CA))))
                 .border(3.dp, p.text, RoundedCornerShape(18.dp))
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = padV),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("📅 DAILY CHALLENGE", color = Color.White, fontSize = 24.sp,
-                maxLines = 1, softWrap = false,
-                fontWeight = FontWeight.Black, fontFamily = GameFont)
-            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Drawn date badge with the real day (📅 emoji always
+                // renders as July 17, which confused the user).
+                Column(
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White)
+                        .border(2.dp, p.text, RoundedCornerShape(6.dp)),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(date.format(java.time.format.DateTimeFormatter.ofPattern("MMM")),
+                        color = Color.White, fontSize = 9.sp, lineHeight = 11.sp,
+                        fontWeight = FontWeight.Black, fontFamily = GameFont,
+                        modifier = Modifier.background(BlockedRed)
+                            .padding(horizontal = 7.dp, vertical = 1.dp))
+                    Text("${date.dayOfMonth}", color = Color(0xFF111827),
+                        fontSize = 16.sp, lineHeight = 19.sp,
+                        fontWeight = FontWeight.Black, fontFamily = GameFont,
+                        modifier = Modifier.padding(horizontal = 7.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("DAILY CHALLENGE", color = Color.White, fontSize = titleSp.sp,
+                    maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+            }
+            Spacer(Modifier.height(3.dp))
             Text("$dateLabel  •  ${DailyChallenge.bandLabel(store.dailyEpochDay)}" +
                     if (dailyArrows > 0) "  •  $dailyArrows arrows" else "",
-                color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.9f), fontSize = dateSp.sp,
                 maxLines = 1, softWrap = false,
                 fontWeight = FontWeight.Bold, fontFamily = GameFont)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
             if (store.dailyCompleted) {
-                Text("✅ Completed!", color = Color.White, fontSize = 22.sp,
+                Text("✅ Completed!", color = Color.White,
+                    fontSize = if (compact) 19.sp else 22.sp,
                     fontWeight = FontWeight.Black, fontFamily = GameFont)
                 Text("You earned +${store.dailyEarned} 🪙 today" +
                         if (store.dailyReward > 0)
                             " (daily reward ${store.dailyReward})" else "",
-                    color = Color.White.copy(alpha = 0.92f), fontSize = 15.sp,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = if (compact) 13.sp else 15.sp,
                     maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Bold, fontFamily = GameFont)
                 Spacer(Modifier.height(6.dp))
                 Text("Next challenge tomorrow • in $countdown",
-                    color = Color(0xFFFFE082), fontSize = 15.sp,
+                    color = Color(0xFFFFE082),
+                    fontSize = if (compact) 13.sp else 15.sp,
+                    maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Black, fontFamily = GameFont)
             } else {
                 Text("First try 100 🪙  ·  Later 50 🪙",
-                    color = Color(0xFFFFE082), fontSize = 18.sp,
+                    color = Color(0xFFFFE082), fontSize = rewardSp.sp,
                     maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Black, fontFamily = GameFont)
+                Spacer(Modifier.height(2.dp))
                 Text(
                     if (store.dailyAttempts == 0)
-                        "Win on attempt 1 for 100. Restart / quit / game over = later try (50)."
+                        "Win attempt 1 = 100 · Restart/quit/game over = 50"
                     else
                         "Attempts: ${store.dailyAttempts} — win now for 50 🪙",
-                    color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
+                    color = Color.White.copy(alpha = 0.92f), fontSize = noteSp.sp,
+                    maxLines = 2, textAlign = TextAlign.Center,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
                 ChunkyButton(p, "▶  PLAY DAILY", BlockedRed,
-                    Modifier.fillMaxWidth(), fontSize = 19) {
+                    Modifier.fillMaxWidth(), fontSize = if (compact) 17 else 19,
+                    heightDp = if (compact) 48 else 54) {
                     audio.click(); onPlay()
                 }
             }
@@ -1500,8 +1537,11 @@ private fun MenuScreen(
     LaunchedEffect(lockedMsg) {
         if (lockedMsg != null) { delay(1800); lockedMsg = null }
     }
+    val compactHome = LocalConfiguration.current.screenHeightDp < 780 ||
+        LocalDensity.current.fontScale > 1.15f
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp,
+            vertical = if (compactHome) 10.dp else 14.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1516,15 +1556,15 @@ private fun MenuScreen(
                 IconChip(p, "⚙") { audio.click(); onSettings() }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(if (compactHome) 12.dp else 26.dp))
             Image(
                 painterResource(R.drawable.logo), contentDescription = null,
-                modifier = Modifier.size(104.dp).align(Alignment.CenterHorizontally)
+                modifier = Modifier.size(if (compactHome) 76.dp else 104.dp).align(Alignment.CenterHorizontally)
                     .clip(RoundedCornerShape(14.dp)).border(3.dp, p.text, RoundedCornerShape(14.dp))
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "ArrowManga", color = p.text, fontSize = 44.sp,
+                "ArrowManga", color = p.text, fontSize = if (compactHome) 36.sp else 44.sp,
                 fontWeight = FontWeight.Black, fontFamily = GameFont,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
@@ -1534,7 +1574,7 @@ private fun MenuScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(if (compactHome) 14.dp else 28.dp))
             // Level timeline / slider
             val listState = rememberLazyListState(
                 initialFirstVisibleItemIndex = (store.currentLevel - 3).coerceAtLeast(0)
@@ -1594,21 +1634,21 @@ private fun MenuScreen(
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(if (compactHome) 18.dp else 24.dp), contentAlignment = Alignment.Center) {
                 lockedMsg?.let {
                     Text(it, color = BlockedRed, fontSize = 13.sp,
                         fontWeight = FontWeight.Bold, fontFamily = GameFont)
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (compactHome) 4.dp else 10.dp))
             DailyChallengeCard(p, store, audio, dailyArrows, Modifier.weight(1f)) {
                 onDaily()
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (compactHome) 10.dp else 14.dp))
             // Big Play button
             val type = levelTypeFor(store.currentLevel)
-            Box(Modifier.fillMaxWidth().height(92.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (compactHome) 80.dp else 92.dp)) {
               Box(Modifier.matchParentSize().padding(start = 5.dp, top = 5.dp)
                   .background(p.text, RoundedCornerShape(12.dp)))
               Box(
@@ -1638,7 +1678,7 @@ private fun MenuScreen(
                 }
               }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(if (compactHome) 10.dp else 18.dp))
             Text(
                 "Progress: ${store.stars.size}/500 levels cleared" +
                     if (store.streakDays > 1) "  •  ${store.streakDays}-day streak" else "",
