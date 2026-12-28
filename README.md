@@ -75,13 +75,13 @@ uninstall-free.
   (completing a level pays no bonus, v0.3.10), banked only on
   first completion (replays bank 0, anti-farming).
 - Rewarded ad = +100 coins, granted only on the reward callback.
-- **AdMob (real IDs since v0.3.1):** Google Mobile Ads SDK integrated.
-  App ID `ca-app-pub-7157236073951823~9173729424` (manifest meta-data +
+- **AdMob (real IDs; new app/units since v0.4.1, old units archived 2026-12-28):** Google Mobile Ads SDK integrated.
+  App ID `ca-app-pub-7157236073951823~5320617466` (manifest meta-data +
   `AdConfig`), real **interstitial** unit
-  `ca-app-pub-7157236073951823/4430181978` shown at the level-complete
+  `ca-app-pub-7157236073951823/9395593847` shown at the level-complete
   break at most every 4 wins, min 90s apart, never on app open or
   mid-gameplay, BGM pauses during the ad, no-fill is graceful.
-- **Rewarded (real unit):** `ca-app-pub-7157236073951823/3698041468`
+- **Rewarded (real unit):** `ca-app-pub-7157236073951823/5322711715`
   — Watch Ad grants +100 coins ONLY on the reward callback; closing
   early / no-fill / offline grants nothing. BGM pauses during ads.
 - **app-ads.txt:** host `app-ads.txt` (project root) at the root of the

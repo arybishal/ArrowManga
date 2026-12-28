@@ -2,9 +2,9 @@ package com.arybishal.arrowmanga
 
 /* Pure ad config/policy (no Android/GMS imports) so unit tests can load it. */
 object AdConfig {
-    const val ADMOB_APP_ID = "ca-app-pub-7157236073951823~9173729424"
-    const val INTERSTITIAL_UNIT_ID = "ca-app-pub-7157236073951823/4430181978"
-    const val REWARDED_UNIT_ID = "ca-app-pub-7157236073951823/3698041468"
+    const val ADMOB_APP_ID = "ca-app-pub-7157236073951823~5320617466"
+    const val INTERSTITIAL_UNIT_ID = "ca-app-pub-7157236073951823/9395593847"
+    const val REWARDED_UNIT_ID = "ca-app-pub-7157236073951823/5322711715"
     const val REWARDED_USING_TEST_ID = false
 
     /** Interstitial cadence: at most one per this many completed levels. */

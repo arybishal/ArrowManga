@@ -21,9 +21,9 @@ class AdsTest {
     }
 
     @Test fun realAdMobIds() {
-        assertEquals("ca-app-pub-7157236073951823~9173729424", AdConfig.ADMOB_APP_ID)
-        assertEquals("ca-app-pub-7157236073951823/4430181978", AdConfig.INTERSTITIAL_UNIT_ID)
-        assertEquals("ca-app-pub-7157236073951823/3698041468", AdConfig.REWARDED_UNIT_ID)
+        assertEquals("ca-app-pub-7157236073951823~5320617466", AdConfig.ADMOB_APP_ID)
+        assertEquals("ca-app-pub-7157236073951823/9395593847", AdConfig.INTERSTITIAL_UNIT_ID)
+        assertEquals("ca-app-pub-7157236073951823/5322711715", AdConfig.REWARDED_UNIT_ID)
         assertFalse(AdConfig.REWARDED_USING_TEST_ID)
         assertTrue(AdConfig.REWARDED_UNIT_ID != AdConfig.INTERSTITIAL_UNIT_ID)
     }
