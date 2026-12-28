@@ -1,24 +1,20 @@
-## ArrowManga v0.4.1 — new AdMob app and ad units
+## ArrowManga v0.4.1 — Daily Challenge, fewer coins, chip fix
 
-Maintenance release, **no gameplay change** — same 500 levels,
-difficulty, coins, hearts, hints and progress as v0.4.0.
-
-- 📺 **New AdMob app:** the old ArrowManga entry in AdMob was
-  retired (its interstitial and rewarded units permanently
-  archived) and a fresh **ArrowManga: Shape Puzzle** app was
-  created on 28 December 2026. This build uses the new App ID
-  and new interstitial/rewarded unit IDs everywhere (manifest,
-  `AdConfig`, tests).
-- 🎁 Rewarded ads still grant **+100 coins** only on the reward
-  callback; interstitials still show only at the level-complete
-  break, at most every 4 wins and at least 90 seconds apart.
-  No banner or app-open ads.
-- ⚠️ Ad serving stays **limited** until the AdMob account
-  verification completes, the payments address is corrected,
-  and the app is linked to Google Play for review.
-- Update installs over v0.4.0, no uninstall, progress kept.
-- 🛠 Repo repair: binary assets that were missing from git
-  (levels.bin, audio, Fredoka fonts, logo, test levels.bin)
-  were restored from the v0.4.0 release APK, and the adaptive
-  launcher icon now points at the existing vector drawable, so
-  a fresh clone builds again.
+- **📅 Daily Challenge** fills the empty square on Home: one level
+  per day (same all day, new tomorrow), difficulty rotating
+  Hard → Expert → Master. **Win on your first try = 100 coins;
+  win on a later try = 50 coins**, once per day. Restart, quit
+  or game over makes it a later try. Board coins collected also
+  bank. Completed card shows what you earned and the countdown
+  to tomorrow's challenge.
+- **🪙 Fewer coins:** max **15 collectible coins per level**
+  (gold ring = +1), placed on the solution route so every coin
+  can be collected in one correct playthrough. Extra plain coins
+  are gone; blue arrow discs without a gold ring still turn your
+  arrow but are not coins. Lock/key and deflector mechanics are
+  unchanged.
+- **🔥 Streak chip fixed:** coin and streak chips now have the
+  identical height, capsule shape, border and shadow, aligned in
+  one row — "🔥 Streak x4 · Best x4" on a single line.
+- Progress, level numbers and the rest of the coin economy are
+  unchanged. Update installs over v0.4.0, no uninstall.

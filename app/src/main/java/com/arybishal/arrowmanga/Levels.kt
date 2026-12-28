@@ -58,7 +58,7 @@ data class ArrowModel(
  * (consumed, no deflection). A dot is consumed the first time an exiting
  * arrow passes through it.
  */
-data class OrphanDot(val cell: Cell, val type: Int) {
+data class OrphanDot(val cell: Cell, val type: Int, val collectible: Boolean = true) {
     val deflectTo: Dir? get() = if (type in 0..3) Dir.of(type) else null
 }
 

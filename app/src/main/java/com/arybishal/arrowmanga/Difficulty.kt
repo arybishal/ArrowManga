@@ -83,12 +83,35 @@ object Difficulty {
     fun modsFor(level: Int): RampMod? =
         if (level < RAMP_START) null else RAMP_MODS[level]
 
-    /** Level dots with ramp deflectors applied (plain coin -> blue). */
+    /**
+     * Level dots with ramp deflectors applied + v0.4.1 coin cap
+     * (user: too many coins, max 10-15 per level). At most
+     * [MAX_COINS] dots are collectible coins (gold ring, +1): the
+     * precomputed COIN_CELLS (key coins + coins on the known
+     * solution route, so every coin is collectible in one correct
+     * playthrough). Other plain coins are removed (subtle mask dot
+     * remains); other deflectors keep their turn mechanic but are
+     * not coins (blue disc, no gold ring, no +1). Lock/key and
+     * deflector mechanics are unchanged.
+     */
+    const val MAX_COINS = 15
+
     fun dotsFor(level: Level): Map<Cell, OrphanDot> {
-        val dots = level.orphanDots.associateBy { it.cell }.toMutableMap()
+        val coins = COIN_CELLS[level.number] ?: emptySet()
+        val dots = LinkedHashMap<Cell, OrphanDot>()
+        for (dot in level.orphanDots) {
+            val isCoin = dot.cell in coins
+            if (dot.deflectTo == null && !isCoin) continue // plain non-coin: removed
+            dots[dot.cell] = dot.copy(collectible = isCoin)
+        }
         modsFor(level.number)?.deflectors?.forEach { d ->
             val cell = Cell(d.row, d.col)
-            dots[cell] = OrphanDot(cell, d.dirIndex)
+            dots[cell] = OrphanDot(cell, d.dirIndex, collectible = cell in coins)
+        }
+        // Key coins must stay collectible/visible even if data drifts.
+        locksFor(level.number).values.forEach { cell ->
+            val cur = dots[cell]
+            dots[cell] = cur?.copy(collectible = true) ?: OrphanDot(cell, 4, collectible = true)
         }
         return dots
     }

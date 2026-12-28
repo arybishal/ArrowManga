@@ -214,6 +214,13 @@ private class Store(context: Context) {
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode by mutableIntStateOf(prefs.getInt("themeMode", 0))
     // Interstitial cadence: wins since last interstitial + when it showed.
+    // Daily Challenge (v0.4.1): per-date attempts/completion/reward.
+    var dailyEpochDay by mutableStateOf(prefs.getLong("dailyEpochDay", -1L))
+    var dailyAttempts by mutableIntStateOf(prefs.getInt("dailyAttempts", 0))
+    var dailyCompleted by mutableStateOf(prefs.getBoolean("dailyCompleted", false))
+    var dailyEarned by mutableIntStateOf(prefs.getInt("dailyEarned", 0))
+    var dailyReward by mutableIntStateOf(prefs.getInt("dailyReward", 0))
+    var lastRewardedEpochDay by mutableStateOf(prefs.getLong("lastRewardedEpochDay", -1L))
     var winsSinceInterstitial by mutableIntStateOf(prefs.getInt("winsSinceInterstitial", 0))
     var lastInterstitialMs by mutableStateOf(prefs.getLong("lastInterstitialMs", 0L))
 
@@ -223,6 +230,47 @@ private class Store(context: Context) {
                 .putInt("freeHints", freeHints).apply()
         }
         recordDailyPlay()
+        ensureDaily()
+    }
+
+    /** Roll the Daily Challenge to today (never backwards). */
+    fun ensureDaily() {
+        val effective = DailyChallenge.effectiveEpochDay(
+            LocalDate.now().toEpochDay(), dailyEpochDay, lastRewardedEpochDay)
+        if (effective != dailyEpochDay) {
+            dailyEpochDay = effective
+            dailyAttempts = 0
+            dailyCompleted = lastRewardedEpochDay >= effective
+            dailyEarned = 0
+            dailyReward = 0
+            save()
+        }
+    }
+
+    val dailyLevel: Int get() = DailyChallenge.levelFor(dailyEpochDay)
+
+    /** Each fresh daily board start counts as one attempt. */
+    fun startDailyAttempt() {
+        ensureDaily()
+        if (!dailyCompleted) { dailyAttempts++; save() }
+    }
+
+    /**
+     * Daily win: board coins bank + 100 first-try / 50 later,
+     * once per day. Returns the daily reward part.
+     */
+    fun recordDailyWin(collectedCoins: Int): Int {
+        ensureDaily()
+        val reward = if (dailyCompleted) 0 else DailyChallenge.reward(
+            dailyAttempts, lastRewardedEpochDay, dailyEpochDay)
+        coins += collectedCoins.coerceAtLeast(0) + reward
+        dailyCompleted = true
+        dailyReward = reward
+        dailyEarned = collectedCoins.coerceAtLeast(0) + reward
+        if (reward > 0) lastRewardedEpochDay = dailyEpochDay
+        winsSinceInterstitial++
+        save()
+        return reward
     }
 
     private fun parseStars(raw: String): Map<Int, Int> =
@@ -244,6 +292,12 @@ private class Store(context: Context) {
             .putBoolean("soundEnabled", soundOn).putBoolean("musicEnabled", musicOn)
             .putInt("musicVolume", musicVolume).putInt("sfxVolume", sfxVolume)
             .putBoolean("vibrationEnabled", vibrationOn).putInt("themeMode", themeMode)
+            .putLong("dailyEpochDay", dailyEpochDay)
+            .putInt("dailyAttempts", dailyAttempts)
+            .putBoolean("dailyCompleted", dailyCompleted)
+            .putInt("dailyEarned", dailyEarned)
+            .putInt("dailyReward", dailyReward)
+            .putLong("lastRewardedEpochDay", lastRewardedEpochDay)
             .putInt("winsSinceInterstitial", winsSinceInterstitial)
             .putLong("lastInterstitialMs", lastInterstitialMs)
             .apply()
@@ -586,6 +640,7 @@ private fun ArrowMangaApp() {
 
     var screen by remember { mutableStateOf(Screen.SPLASH) }
     var gameLevel by remember { mutableIntStateOf(store.currentLevel) }
+    var dailyMode by remember { mutableStateOf(false) }
     var settingsReturn by remember { mutableStateOf(Screen.MENU) }
 
     // In-app update (GitHub flavor only; Update.kt does the work).
@@ -663,7 +718,18 @@ private fun ArrowMangaApp() {
                     Screen.SPLASH -> SplashScreen(p) { screen = Screen.MENU }
                     Screen.MENU -> MenuScreen(
                         p, store, audio,
-                        onPlay = { gameLevel = store.currentLevel; screen = Screen.GAME },
+                        dailyArrows = remember(store.dailyEpochDay, decoder) {
+                            decoder?.decode(store.dailyLevel)?.arrows?.size ?: 0
+                        },
+                        onDaily = {
+                            store.ensureDaily()
+                            gameLevel = store.dailyLevel; dailyMode = true
+                            screen = Screen.GAME
+                        },
+                        onPlay = {
+                            gameLevel = store.currentLevel; dailyMode = false
+                            screen = Screen.GAME
+                        },
                         onLevels = { screen = Screen.LEVELS },
                         onSettings = { settingsReturn = Screen.MENU; screen = Screen.SETTINGS }
                     )
@@ -671,7 +737,8 @@ private fun ArrowMangaApp() {
                         p, store, audio,
                         onBack = { screen = Screen.MENU },
                         onPick = { lvl ->
-                            store.selectLevel(lvl); gameLevel = lvl; screen = Screen.GAME
+                            store.selectLevel(lvl); gameLevel = lvl
+                            dailyMode = false; screen = Screen.GAME
                         }
                     )
                     Screen.GAME -> {
@@ -688,7 +755,7 @@ private fun ArrowMangaApp() {
                             }
                         } else {
                             GameScreen(
-                                p, store, audio, level,
+                                p, store, audio, level, daily = dailyMode,
                                 onHome = { screen = Screen.MENU },
                                 onNext = { next ->
                                     if (next <= 500) { gameLevel = next } else screen = Screen.MENU
@@ -811,7 +878,7 @@ private fun MangaBackground(p: Palette, modifier: Modifier = Modifier) {
 
 @Composable
 private fun IconChip(p: Palette, glyph: String, onClick: () -> Unit) {
-    Box(Modifier.size(48.dp)) {
+    Box(Modifier.size(HomeChips.HEIGHT_DP.dp)) {
         Box(Modifier.matchParentSize().padding(start = 3.dp, top = 3.dp)
             .background(p.text, RoundedCornerShape(8.dp)))
         Box(
@@ -826,14 +893,27 @@ private fun IconChip(p: Palette, glyph: String, onClick: () -> Unit) {
     }
 }
 
+/** Capsule status chip: coin and streak share height/radius/border/shadow. */
+@Composable
+private fun StatusChip(p: Palette, background: Color, modifier: Modifier = Modifier,
+                       content: @Composable () -> Unit) {
+    Box(modifier.height(HomeChips.HEIGHT_DP.dp)) {
+        Box(Modifier.matchParentSize().offset(x = 0.dp, y = HomeChips.SHADOW_OFFSET_DP.dp)
+            .background(p.text, RoundedCornerShape(999.dp)))
+        Box(
+            Modifier.height(HomeChips.HEIGHT_DP.dp)
+                .padding(bottom = HomeChips.SHADOW_OFFSET_DP.dp)
+                .clip(RoundedCornerShape(999.dp)).background(background)
+                .border(HomeChips.BORDER_DP.dp, p.text, RoundedCornerShape(999.dp))
+                .padding(horizontal = HomeChips.HORIZONTAL_PADDING_DP.dp),
+            contentAlignment = Alignment.Center
+        ) { content() }
+    }
+}
+
 @Composable
 private fun CoinCounter(p: Palette, coins: Int) {
-    Row(
-        Modifier.clip(RoundedCornerShape(999.dp)).background(p.surface)
-            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(22.dp).clip(CircleShape).background(CoinGold)
                 .border(2.dp, Color(0xFFD4AC0D), CircleShape),
@@ -843,8 +923,25 @@ private fun CoinCounter(p: Palette, coins: Int) {
                 fontWeight = FontWeight.Black, fontFamily = GameFont)
         }
         Spacer(Modifier.width(6.dp))
-        Text("$coins", color = p.text, fontSize = 18.sp,
-            fontWeight = FontWeight.Black, fontFamily = GameFont)
+        Text("$coins", color = p.text, fontSize = 17.sp, maxLines = 1,
+            softWrap = false, fontWeight = FontWeight.Black, fontFamily = GameFont)
+    }
+}
+
+@Composable
+private fun CoinChip(p: Palette, coins: Int) {
+    StatusChip(p, p.surface) { CoinCounter(p, coins) }
+}
+
+@Composable
+private fun StreakChip(p: Palette, streak: Int, best: Int, modifier: Modifier = Modifier) {
+    val label = HomeChips.streakLabel(streak, best)
+    StatusChip(p, BlockedRed, modifier) {
+        BoxWithConstraints {
+            val sp = HomeChips.fontSpForWidth(label, maxWidth.value)
+            Text(label, color = Color.White, fontSize = sp.sp, maxLines = 1,
+                softWrap = false, fontWeight = FontWeight.Black, fontFamily = GameFont)
+        }
     }
 }
 
@@ -1309,11 +1406,94 @@ private fun SplashScreen(p: Palette, onDone: () -> Unit) {
     }
 }
 
+
+/**
+ * Daily Challenge card filling the home square area (v0.4.1).
+ * First-try win = 100 coins, later attempt = 50, once per day.
+ */
+@Composable
+private fun DailyChallengeCard(
+    p: Palette, store: Store, audio: Audio, dailyArrows: Int,
+    modifier: Modifier = Modifier, onPlay: () -> Unit
+) {
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(30_000); tick++; store.ensureDaily() }
+    }
+    val date = LocalDate.ofEpochDay(store.dailyEpochDay)
+    val dateLabel = date.format(
+        java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy"))
+    val now = java.time.LocalDateTime.now()
+    val minsLeft = ((date.plusDays(1).atStartOfDay().toEpochSecond(java.time.ZoneOffset.UTC) -
+        now.toEpochSecond(java.time.ZoneOffset.UTC)) / 60).coerceAtLeast(0)
+    val countdown = if (minsLeft >= 60) "${minsLeft / 60}h ${minsLeft % 60}m"
+        else "${minsLeft}m"
+    @Suppress("UNUSED_EXPRESSION") tick // recompose for countdown/date roll
+    Box(modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().offset(y = 5.dp)
+            .background(p.text, RoundedCornerShape(18.dp)))
+        Column(
+            Modifier.fillMaxSize().padding(bottom = 5.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.verticalGradient(
+                    listOf(Color(0xFF7C3AED), Color(0xFF4338CA))))
+                .border(3.dp, p.text, RoundedCornerShape(18.dp))
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("📅 DAILY CHALLENGE", color = Color.White, fontSize = 24.sp,
+                maxLines = 1, softWrap = false,
+                fontWeight = FontWeight.Black, fontFamily = GameFont)
+            Spacer(Modifier.height(2.dp))
+            Text("$dateLabel  •  ${DailyChallenge.bandLabel(store.dailyEpochDay)}" +
+                    if (dailyArrows > 0) "  •  $dailyArrows arrows" else "",
+                color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+                maxLines = 1, softWrap = false,
+                fontWeight = FontWeight.Bold, fontFamily = GameFont)
+            Spacer(Modifier.height(10.dp))
+            if (store.dailyCompleted) {
+                Text("✅ Completed!", color = Color.White, fontSize = 22.sp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+                Text("You earned +${store.dailyEarned} 🪙 today" +
+                        if (store.dailyReward > 0)
+                            " (daily reward ${store.dailyReward})" else "",
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 15.sp,
+                    maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.Bold, fontFamily = GameFont)
+                Spacer(Modifier.height(6.dp))
+                Text("Next challenge tomorrow • in $countdown",
+                    color = Color(0xFFFFE082), fontSize = 15.sp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+            } else {
+                Text("First try 100 🪙  ·  Later 50 🪙",
+                    color = Color(0xFFFFE082), fontSize = 18.sp,
+                    maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont)
+                Text(
+                    if (store.dailyAttempts == 0)
+                        "Win on attempt 1 for 100. Restart / quit / game over = later try (50)."
+                    else
+                        "Attempts: ${store.dailyAttempts} — win now for 50 🪙",
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.SemiBold, fontFamily = GameFont)
+                Spacer(Modifier.height(12.dp))
+                ChunkyButton(p, "▶  PLAY DAILY", BlockedRed,
+                    Modifier.fillMaxWidth(), fontSize = 19) {
+                    audio.click(); onPlay()
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- main menu
 
 @Composable
 private fun MenuScreen(
-    p: Palette, store: Store, audio: Audio,
+    p: Palette, store: Store, audio: Audio, dailyArrows: Int,
+    onDaily: () -> Unit,
     onPlay: () -> Unit, onLevels: () -> Unit, onSettings: () -> Unit
 ) {
     var lockedMsg by remember { mutableStateOf<String?>(null) }
@@ -1327,31 +1507,13 @@ private fun MenuScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CoinCounter(p, store.coins)
-                    Spacer(Modifier.width(10.dp))
-                    Column(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(BlockedRed)
-                            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text("🔥 Streak x${store.winStreak}", color = Color.White,
-                            fontSize = 16.sp, maxLines = 1, softWrap = false,
-                            fontWeight = FontWeight.Black, fontFamily = GameFont)
-                        if (store.bestWinStreak > 0) {
-                            Text("Best x${store.bestWinStreak}",
-                                color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp,
-                                maxLines = 1, softWrap = false,
-                                fontWeight = FontWeight.Bold, fontFamily = GameFont)
-                        }
-                    }
-                }
-                Row {
-                    IconChip(p, "▦") { audio.click(); onLevels() }
-                    Spacer(Modifier.width(10.dp))
-                    IconChip(p, "⚙") { audio.click(); onSettings() }
-                }
+                CoinChip(p, store.coins)
+                Spacer(Modifier.width(8.dp))
+                StreakChip(p, store.winStreak, store.bestWinStreak, Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                IconChip(p, "▦") { audio.click(); onLevels() }
+                Spacer(Modifier.width(8.dp))
+                IconChip(p, "⚙") { audio.click(); onSettings() }
             }
 
             Spacer(Modifier.height(26.dp))
@@ -1439,7 +1601,11 @@ private fun MenuScreen(
                 }
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(10.dp))
+            DailyChallengeCard(p, store, audio, dailyArrows, Modifier.weight(1f)) {
+                onDaily()
+            }
+            Spacer(Modifier.height(14.dp))
             // Big Play button
             val type = levelTypeFor(store.currentLevel)
             Box(Modifier.fillMaxWidth().height(92.dp)) {
@@ -1707,6 +1873,8 @@ private class GameSession(val level: Level) {
     var recorded = false
     /** Winning streak as it was before Game Over reset it (for card). */
     var streakLost by mutableIntStateOf(0)
+    /** Daily Challenge reward banked on win (100/50/0). */
+    var dailyReward by mutableIntStateOf(0)
     // Coin-dot collect FX: consumed deflector coins stay visible while
     // the arrow slides to them, pulse/sparkle on contact, then fade.
     // Logic (session.dots) is consumed immediately as before, so
@@ -1733,6 +1901,7 @@ private fun boardViewFor(level: Level): ZoomMath.View {
 @Composable
 private fun GameScreen(
     p: Palette, store: Store, audio: Audio, level: Level,
+    daily: Boolean = false,
     onHome: () -> Unit, onNext: (Int) -> Unit
 ) {
     val context = LocalContext.current
@@ -1747,7 +1916,12 @@ private fun GameScreen(
     // Level-start SFX: once per level entry — first open, restart,
     // replay, try-again and next level all change one of these keys;
     // plain recomposition does not retrigger it.
-    LaunchedEffect(level.number, restartKey) { audio.levelStart() }
+    LaunchedEffect(level.number, restartKey) {
+        // Daily: every fresh board start (enter/restart/try-again)
+        // is one attempt; first-try win pays 100, later 50.
+        if (daily) store.startDailyAttempt()
+        audio.levelStart()
+    }
     val scope = rememberCoroutineScope()
     val shake = remember(level.number, restartKey) { Animatable(1f) }
 
@@ -1774,13 +1948,23 @@ private fun GameScreen(
             session.remaining.isEmpty() -> {
                 if (!session.recorded) {
                     session.recorded = true
-                    val (stars, score, reward) = store.recordComplete(
-                        level.number, session.livesLost, session.lives,
-                        session.pendingCoins
-                    )
-                    session.winStars = stars
-                    session.winScore = score
-                    session.winReward = reward
+                    if (daily) {
+                        val reward = store.recordDailyWin(session.pendingCoins)
+                        session.dailyReward = reward
+                        session.winStars = starsFor(session.livesLost)
+                        session.winScore = 0
+                        session.winReward = Economy.WinReward(
+                            session.pendingCoins,
+                            session.pendingCoins + reward, true)
+                    } else {
+                        val (stars, score, reward) = store.recordComplete(
+                            level.number, session.livesLost, session.lives,
+                            session.pendingCoins
+                        )
+                        session.winStars = stars
+                        session.winScore = score
+                        session.winReward = reward
+                    }
                 }
                 session.status = GameStatus.WON
             }
@@ -1831,7 +2015,9 @@ private fun GameScreen(
         val consumed = outcome.flatMap { it.second.consumed }.toSet()
         if (consumed.isNotEmpty()) {
             session.coinFx = session.coinFx +
-                consumed.mapNotNull { c -> session.dots[c]?.let { c to it } }
+                consumed.mapNotNull { c ->
+                    session.dots[c]?.takeIf { it.collectible }?.let { c to it }
+                }
             session.dots = session.dots - consumed
         }
         session.sliding = session.sliding + outcome.toMap()
@@ -1962,8 +2148,10 @@ private fun GameScreen(
                 audio.duckMusic(3400); audio.winner()
             }
             GameStatus.GAME_OVER -> {
-                session.streakLost = store.winStreak
-                store.recordLoss()
+                if (!daily) {
+                    session.streakLost = store.winStreak
+                    store.recordLoss()
+                }
                 audio.duckMusic(1300); audio.gameOver()
             }
             else -> {}
@@ -1978,7 +2166,8 @@ private fun GameScreen(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Level ${level.number}" + if (type.isSpecial) "  •  ${type.label}" else "",
+                    if (daily) "📅 Daily Challenge"
+                    else "Level ${level.number}" + if (type.isSpecial) "  •  ${type.label}" else "",
                     color = p.text, fontSize = 19.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
@@ -1986,12 +2175,16 @@ private fun GameScreen(
                 // + "God 17 • Legend • 67 arrows left") and ran under the
                 // coin pill, truncating. Short subtitle always fits.
                 Text(
-                    "${difficultyLabelFor(level.number)} • ${session.remaining.size - session.sliding.size} arrows left",
+                    if (daily)
+                        "${DailyChallenge.bandLabel(store.dailyEpochDay)} • attempt ${store.dailyAttempts} • " +
+                            if (store.dailyAttempts <= 1) "win = 100 🪙" else "win = 50 🪙"
+                    else
+                        "${difficultyLabelFor(level.number)} • ${session.remaining.size - session.sliding.size} arrows left",
                     color = p.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont
                 )
             }
-            CoinCounter(p, store.coins + if (session.recorded) 0 else session.pendingCoins)
+            CoinChip(p, store.coins + if (session.recorded) 0 else session.pendingCoins)
             Spacer(Modifier.width(10.dp))
             IconChip(p, "❚❚") {
                 if (session.status == GameStatus.PLAYING) {
@@ -2083,8 +2276,8 @@ private fun GameScreen(
                 LegendCoin(deflector = true)
                 Text(
                     if (session.locks.isNotEmpty())
-                        " = turns arrow  •  🔒 locked until 🔑 coin collected"
-                    else " = turns arrow that way   •   pinch to zoom",
+                        " gold ring = +1 coin  •  🔒 locked until 🔑 collected"
+                    else " gold ring = +1 coin, blue = turns arrow",
                     color = p.textSecondary, fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
                     maxLines = 1, softWrap = false
@@ -2227,13 +2420,24 @@ private fun GameScreen(
                 HappyEmoji()
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (level.number >= 500) "🏆 ALL 500 LEVELS!" else "LEVEL COMPLETE!",
+                    when {
+                        daily -> "📅 DAILY COMPLETE!"
+                        level.number >= 500 -> "🏆 ALL 500 LEVELS!"
+                        else -> "LEVEL COMPLETE!"
+                    },
                     color = p.text, fontSize = 32.sp, textAlign = TextAlign.Center,
                     fontWeight = FontWeight.Black, fontFamily = GameFont
                 )
                 AnimatedStars(p, session.winStars)
                 Spacer(Modifier.height(8.dp))
-                Text("Score +${session.winScore}", color = p.text,
+                if (daily) {
+                    Text(
+                        if (session.dailyReward >= DailyChallenge.FIRST_TRY_REWARD)
+                            "🎉 First try! Daily reward +${session.dailyReward} 🪙"
+                        else "Daily reward +${session.dailyReward} 🪙",
+                        color = p.text, fontFamily = GameFont,
+                        fontWeight = FontWeight.Black, fontSize = 18.sp)
+                } else Text("Score +${session.winScore}", color = p.text,
                     fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 18.sp)
                 session.winReward?.let { r ->
                     Spacer(Modifier.height(8.dp))
@@ -2263,13 +2467,9 @@ private fun GameScreen(
                 }
                 if (store.winStreak > 0) {
                     Spacer(Modifier.height(10.dp))
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(BlockedRed)
-                            .border(2.5.dp, p.text, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 14.dp, vertical = 5.dp)
-                    ) {
+                    StatusChip(p, BlockedRed) {
                         Text("🔥 Winning streak x${store.winStreak}", color = Color.White,
+                            maxLines = 1, softWrap = false,
                             fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 15.sp)
                     }
                 }
@@ -2278,7 +2478,12 @@ private fun GameScreen(
                     fontFamily = GameFont, color = p.textSecondary,
                     fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
-                if (level.number < 500) {
+                if (daily) {
+                    ChunkyButton(p, "⌂  HOME", Color(0xFF22C55E),
+                        Modifier.fillMaxWidth(), fontSize = 20) {
+                        audio.click(); leaveWin { onHome() }
+                    }
+                } else if (level.number < 500) {
                     ChunkyButton(p, "NEXT LEVEL  ▶", Color(0xFF22C55E),
                         Modifier.fillMaxWidth(), fontSize = 20) {
                         audio.click(); leaveWin { onNext(level.number + 1) }
@@ -2289,6 +2494,7 @@ private fun GameScreen(
                         audio.click(); leaveWin { onHome() }
                     }
                 }
+                if (!daily) {
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ChunkyButton(p, "↻ Replay", p.primary, Modifier.weight(1f), fontSize = 16) {
@@ -2299,6 +2505,7 @@ private fun GameScreen(
                             audio.click(); leaveWin { onHome() }
                         }
                     }
+                }
                 }
             }
         }
@@ -2319,7 +2526,8 @@ private fun GameScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Level ${level.number} reached", color = p.text,
+                Text(if (daily) "📅 Daily attempt ${store.dailyAttempts} — win next try for 50 🪙"
+                        else "Level ${level.number} reached", color = p.text,
                     fontFamily = GameFont, fontWeight = FontWeight.Black, fontSize = 17.sp)
                 Text("${session.remaining.size - session.sliding.size} arrows were left • Moves ${session.moves}",
                     color = p.textSecondary, fontFamily = GameFont,
@@ -2601,7 +2809,7 @@ private fun Board(
                     val scaleFx = 1f + collectPulse * 0.55f
                     val alphaFx = 1f - collectPulse * 0.85f
                     if (dir != null) {
-                        val r = cellPx * 0.37f * scaleFx
+                        val r = cellPx * (if (dot.collectible) 0.37f else 0.30f) * scaleFx
                         if (collectPulse == 0f) {
                             // Pulsing glow ring (reuses the hint pulse).
                             drawCircle(
@@ -2612,18 +2820,23 @@ private fun Board(
                                 style = Stroke(width = cellPx * 0.055f)
                             )
                         }
-                        // Gold outer ring = still a collectible coin.
-                        drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
-                        drawCircle(
-                            Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
-                            style = Stroke(width = cellPx * 0.06f)
-                        )
+                        // Gold outer ring = collectible coin (+1).
+                        // No ring (v0.4.1 coin cap) = turns the arrow
+                        // only, not a coin.
+                        if (dot.collectible) {
+                            drawCircle(Color(0xFFF6C90E).copy(alpha = alphaFx), r, c)
+                            drawCircle(
+                                Color(0xFFB8860B).copy(alpha = alphaFx), r, c,
+                                style = Stroke(width = cellPx * 0.06f)
+                            )
+                        }
                         // Blue disc.
+                        val discR = if (dot.collectible) r * 0.78f else r
                         drawCircle(
-                            DeflectorBlue.copy(alpha = alphaFx), r * 0.78f, c
+                            DeflectorBlue.copy(alpha = alphaFx), discR, c
                         )
                         drawCircle(
-                            DeflectorBlueDark.copy(alpha = alphaFx), r * 0.78f, c,
+                            DeflectorBlueDark.copy(alpha = alphaFx), discR, c,
                             style = Stroke(width = cellPx * 0.04f)
                         )
                         // Thick white direction arrow, readable at

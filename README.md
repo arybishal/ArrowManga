@@ -74,8 +74,15 @@ uninstall-free.
   +1 coin — those collected coins are the ONLY level earnings
   (completing a level pays no bonus, v0.3.10), banked only on
   first completion (replays bank 0, anti-farming).
+- **Coin cap (v0.4.1):** max 15 collectible coins per level
+  (gold ring = +1), placed on the solution route so all are
+  collectible in one correct playthrough. Blue arrow discs
+  without a gold ring turn the arrow but are not coins.
+- **Daily Challenge (v0.4.1):** one deterministic level per day
+  on Home (Hard/Expert/Master rotating). First-try win = 100
+  coins, later-try win = 50, once per day; board coins also bank.
 - Rewarded ad = +100 coins, granted only on the reward callback.
-- **AdMob (real IDs; new app/units since v0.4.1, old units archived 2026-12-28):** Google Mobile Ads SDK integrated.
+- **AdMob (real IDs since v0.3.1):** Google Mobile Ads SDK integrated.
   App ID `ca-app-pub-7157236073951823~5320617466` (manifest meta-data +
   `AdConfig`), real **interstitial** unit
   `ca-app-pub-7157236073951823/9395593847` shown at the level-complete
