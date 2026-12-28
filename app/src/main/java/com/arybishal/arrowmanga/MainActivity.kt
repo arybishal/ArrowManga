@@ -1525,6 +1525,44 @@ private fun DailyChallengeCard(
     }
 }
 
+
+// Option B (user pick 2026-12-28): isometric 3D puzzle-board header.
+// Board artwork is alpha-cut (no rectangular box), gently bobbing;
+// title is layered text = blue extrusion under a chunky top face.
+@Composable
+private fun HomeHeader3D(p: Palette, compact: Boolean) {
+    val inf = rememberInfiniteTransition(label = "header3d")
+    val bob by inf.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "bob")
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+            painterResource(R.drawable.board3d), contentDescription = null,
+            modifier = Modifier.height(if (compact) 100.dp else 134.dp)
+                .offset(y = ((bob - 0.5f) * 6f).dp)
+        )
+        Box(contentAlignment = Alignment.Center) {
+            val titleSp = if (compact) 37.sp else 45.sp
+            // Blue extrusion layers (deepest first), then top face.
+            for (d in 6 downTo 1) {
+                Text("ArrowManga",
+                    color = if (d > 3) Color(0xFF0B3D99) else Color(0xFF1E6BFF),
+                    fontSize = titleSp, lineHeight = titleSp,
+                    fontWeight = FontWeight.Black, fontFamily = GameFont,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.offset(y = d.dp))
+            }
+            Text("ArrowManga",
+                color = if (p.dark) Color.White else Color(0xFF0B1026),
+                fontSize = titleSp, lineHeight = titleSp,
+                fontWeight = FontWeight.Black, fontFamily = GameFont,
+                maxLines = 1, softWrap = false)
+        }
+        Text("500 levels of arrow escape!", color = p.primary,
+            fontSize = if (compact) 15.sp else 17.sp,
+            fontWeight = FontWeight.Black, fontFamily = GameFont, maxLines = 1)
+    }
+}
+
 // ---------------------------------------------------------------- main menu
 
 @Composable
@@ -1556,25 +1594,9 @@ private fun MenuScreen(
                 IconChip(p, "⚙") { audio.click(); onSettings() }
             }
 
-            Spacer(Modifier.height(if (compactHome) 12.dp else 26.dp))
-            Image(
-                painterResource(R.drawable.logo), contentDescription = null,
-                modifier = Modifier.size(if (compactHome) 76.dp else 104.dp).align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(14.dp)).border(3.dp, p.text, RoundedCornerShape(14.dp))
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "ArrowManga", color = p.text, fontSize = if (compactHome) 36.sp else 44.sp,
-                fontWeight = FontWeight.Black, fontFamily = GameFont,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-            Text(
-                "500 levels of arrow escape!", color = p.primary, fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold, fontFamily = GameFont,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-
-            Spacer(Modifier.height(if (compactHome) 14.dp else 28.dp))
+            Spacer(Modifier.height(if (compactHome) 6.dp else 10.dp))
+            HomeHeader3D(p, compactHome)
+            Spacer(Modifier.height(if (compactHome) 10.dp else 16.dp))
             // Level timeline / slider
             val listState = rememberLazyListState(
                 initialFirstVisibleItemIndex = (store.currentLevel - 3).coerceAtLeast(0)
